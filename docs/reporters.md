@@ -90,7 +90,7 @@ Priority: `PriorityLSPCI = 1`.
 ## cardmgmt reporter
 
 The `cardmgmt` reporter calls `GetCardHealth` on the
-[`aiu-cardmgmt-health-api`](../../aiu-cardmgmt-health-api) sidecar (which runs
+`aiu-cardmgmt-health-api` sidecar (which runs
 in the cardmgmt worker Pod on the same node) for each PCI slot discovered by
 `lspci`, and maps the response to `DEVICE_STATE_ONLINE` / `DEVICE_STATE_IN_ERROR`.
 Only the physical functions (PFs) are queried, because card management tracks PFs only;

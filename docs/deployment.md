@@ -145,7 +145,10 @@ containers:
 An administrator can force the health of the Spyre devices on one node, or of single cards on it, with
 an entry in the optional ConfigMap `spyre-health-override`. Create it in the namespace where the
 health checker runs. Each key is a node name. The value is either one word for the whole node, or a
-list of lines.
+list of lines. The operator does not create this ConfigMap and never changes it. A sample ConfigMap, a
+sample entry and step-by-step instructions are in the Health Checker Guide of the
+[Spyre Operator documentation](https://ibm-aiu.github.io/spyre-operator-docs/) (section "Override the
+health of a node or a card").
 
 **The whole node.** The value is `healthy` or `unhealthy`:
 
