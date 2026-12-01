@@ -1,6 +1,9 @@
-# RAS Watcher Reporter
+# Failed Pod Log Reporter
 
-**Milestone:** 1.4.0
+**Available since:** 1.4.0
+
+> **Rename note:** this reporter was first introduced as the *RAS watcher* (`RASReporter`). It is
+> renamed to the *failed pod log reporter* (`FailedPodLogReporter`) in 1.5.0.
 
 ## Overview
 
