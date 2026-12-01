@@ -16,7 +16,7 @@ it can observe. Results are merged by priority (see [Reporters](reporters.md)):
   decide for the slot, unless strict mode (`--cardhealth-strict-na` or `CARDHEALTH_STRICT_NA`) makes it
   `UNSPECIFIED` (see [Reporters](reporters.md#cardmgmt-reporter)).
   VFs take the state of their PF.
-- **log**: device is `IN_ERROR` if a RAS hardware error was detected in a
+- **log** (only when `log` is enabled): device is `IN_ERROR` if a RAS hardware error was detected in a
   workload pod's logs on this node. This overrides any `ONLINE` from `lspci` or
   `cardmgmt` and cannot be cleared until the health-checker restarts.
 

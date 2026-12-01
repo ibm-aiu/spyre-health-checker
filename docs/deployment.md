@@ -8,7 +8,7 @@ filesystem must be made accessible to the `spyre-health-checker` Pod via a
 
 ## RBAC
 
-The failed pod log reporter requires access to the Kubernetes API. The
+The failed pod log reporter (enabled with `--enabled-reporters=...,log`; off by default) requires access to the Kubernetes API. The
 `spyre-health-checker` ServiceAccount must be bound to a `ClusterRole`
 (not a namespaced `Role`) containing:
 
@@ -109,14 +109,14 @@ containers:
       - name: NODE_NAME
         valueFrom:
           fieldRef:
-            fieldPath: spec.nodeName   # required by the Failed pod watcher
+            fieldPath: spec.nodeName   # required by the Failed pod watcher (only when log is enabled)
       # Optional: a slot that card management does not know (status na) is left to the other reporters.
       # Set this to "true" to report it UNSPECIFIED instead, so that it is not offered. The flag
       # --cardhealth-strict-na=true (one argument) does the same and wins over this variable.
       # - name: CARDHEALTH_STRICT_NA
       #   value: "true"
     args:
-      - --enabled-reporters=lspci,cardmgmt
+      - --enabled-reporters=lspci,cardmgmt,log
       - --cardhealth-socket=/var/run/cardmgmt-health-check-api/health-check-api.sock
       # TLS flags apply to both Channel A (this server) and Channel B (sidecar client).
       # The default paths below match the volumeMount; override with SPYRE_TLS_* env vars

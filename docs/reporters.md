@@ -10,7 +10,7 @@ Reporters are enabled via the `--enabled-reporters` flag (comma-separated):
 |---|---|---|---|
 | LSPCIReporter | `lspci` | 1 (lowest) | Reads card state from `lspci -vvvnn` output (default) |
 | CardmgmtReporter | `cardmgmt` | 5 | Queries the `aiu-cardmgmt-health-api` sidecar over a UNIX socket |
-| FailedPodLogReporter | always on | 10 (highest) | Watches Kubernetes pods for RAS hardware errors; always included regardless of `--enabled-reporters` |
+| FailedPodLogReporter | `log` | 10 (highest) | Watches Kubernetes pods for RAS hardware errors in their logs; off by default, enabled only when listed in `--enabled-reporters` |
 
 ## Merge and priority rules
 
@@ -163,10 +163,12 @@ See [TLS reference](tls.md) for the full certificate requirements and
 troubleshooting guide, and [Kubernetes deployment](deployment.md) for how to wire
 the socket across Pod boundaries.
 
-## RAS reporter
+## Failed pod log reporter
 
-The RAS reporter is **always active** -- it is unconditionally appended by
-`buildReporters()` regardless of the `--enabled-reporters` value. It carries the
+The failed pod log reporter is **off by default**. Enable it by adding `log` to
+`--enabled-reporters` (for example `--enabled-reporters=lspci,cardmgmt,log`); it also
+needs the RBAC described in [Kubernetes deployment](deployment.md#rbac). When it is not listed, the pod
+watcher is not started and no Kubernetes API access is needed. It carries the
 highest priority (`PriorityLog = 10`) so that a RAS-detected hardware error
 always overrides any `ONLINE` assertion from `lspci` (1) or `cardmgmt` (5).
 
