@@ -143,20 +143,24 @@ containers:
 ## Health override
 
 An administrator can force the health of the Spyre devices on one node, or of single cards on it, with
-an entry in the optional ConfigMap `spyre-health-override`. Create it in the namespace where the
-health checker runs. Each key is a node name. The value is either one word for the whole node, or a
-list of lines. The operator does not create this ConfigMap and never changes it. A sample ConfigMap, a
-sample entry and step-by-step instructions are in the Health Checker Guide of the
-[Spyre Operator documentation](https://ibm-aiu.github.io/spyre-operator-docs/) (section "Override the
-health of a node or a card").
+an entry in the ConfigMap `spyre-health-override`, in the namespace where the health checker runs. Each
+key is a node name. The value is either one word for the whole node, or a list of lines.
+
+The Spyre Operator creates the ConfigMap, with a single key `_README` that explains the entries, and never
+changes the entries you add afterwards (it only puts the `_README` back if it is removed). It belongs to the `SpyreClusterPolicy`: it is
+deleted, entries included, when the health checker is disabled, and removed with the policy. The mount is
+optional, so a health checker without the ConfigMap runs normally. Step-by-step instructions are in the
+Health Checker Guide of the [Spyre Operator documentation](https://ibm-aiu.github.io/spyre-operator-docs/)
+(section "Override the health of a node or a card"). Without the operator, create the ConfigMap yourself
+(see Wiring below).
 
 **The whole node.** The value is `healthy` or `unhealthy`:
 
 ```bash
-# create the ConfigMap, with worker-3 forced to IN_ERROR (its devices are not offered to workloads)
-oc create configmap spyre-health-override -n <namespace> --from-literal=worker-3=unhealthy
+# add or change an entry: worker-3 forced to IN_ERROR (its devices are not offered to workloads)
+oc patch configmap spyre-health-override -n <namespace> --type merge -p '{"data":{"worker-3":"unhealthy"}}'
 
-# add or change an entry: worker-5 forced to ONLINE
+# worker-5 forced to ONLINE
 oc patch configmap spyre-health-override -n <namespace> --type merge -p '{"data":{"worker-5":"healthy"}}'
 
 # remove an entry: worker-3 goes back to normal
@@ -175,10 +179,7 @@ a file and load it from the file:
 ```
 
 ```bash
-# create the ConfigMap with this entry
-oc create configmap spyre-health-override -n <namespace> --from-file=worker-3=worker-3.txt
-
-# add or change the entry of one node in an existing ConfigMap
+# add or change the entry of one node
 oc set data configmap/spyre-health-override -n <namespace> --from-file=worker-3=worker-3.txt
 ```
 
@@ -226,8 +227,9 @@ driver). All three are 0 when there is no override.
 - Whoever can edit the ConfigMap can take a node or a card out of service or expose faulty cards. Limit
   who may update it.
 
-**Wiring.** The health checker DaemonSet of the operator already mounts the ConfigMap. In another
-deployment, mount it as an optional, read-only volume at `/etc/spyre-health-checker/override`. Do not
+**Wiring.** The health checker DaemonSet of the operator already mounts the ConfigMap, and the operator
+creates it. In another deployment, create it (`oc create configmap spyre-health-override -n <namespace>`)
+and mount it as an optional, read-only volume at `/etc/spyre-health-checker/override`. Do not
 use `subPath`: kubelet does not update a file that is mounted with it. The health checker reads the file
 named after `NODE_NAME` and needs no Kubernetes API permission for this.
 
