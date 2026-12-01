@@ -51,32 +51,11 @@ Alternatives considered:
   RBAC**. The precedent is the optional `spyre-cardmgmt-config` ConfigMap of the card management
   DaemonSet.
 
-## Why the operator does not ship a default ConfigMap
-
-A default `spyre-health-override` ConfigMap, so that administrators need not create it, was considered and
-left out. The operator (`spyre-operator` main `4e58c08`, read, not run on a cluster) treats every ConfigMap
-among its assets as its own. That makes a shipped ConfigMap unsafe for data that administrators edit:
-
-1. **The operator writes the data back.** `ConfigMap.Sync` sets the live `data` to the shipped `data`, and
-   the component then calls Update, at every reconcile. An entry that an administrator added is erased.
-2. **The erasure comes at a random moment.** The controller watches the `SpyreClusterPolicy`, node labels and
-   DaemonSets, not ConfigMaps, and does not requeue once the state is Ready. An edit survives until the next
-   reconcile, which a policy change, a node label change, a DaemonSet event or an operator restart starts.
-3. **The workaround freezes more than the ConfigMap.** `spec.skipUpdateComponents: [healthChecker]` stops the
-   sync of every object of the component, the DaemonSet included, so image and argument changes stop arriving.
-4. **The ConfigMap is deleted with its component.** Disabling the health checker deletes the objects of the
-   component, and objects carry an owner reference to the `SpyreClusterPolicy`, so deleting the policy
-   removes them. The entries of the administrators would go with them.
-5. **A safe version needs a new kind of object**: created once and never updated, with no owner, and kept when
-   the component is disabled. That is operator code and tests to save an administrator one `oc apply`.
-6. **The documented commands would break.** `oc create configmap spyre-health-override ...` fails with
-   `AlreadyExists` once the operator has made it. The sample file avoids this: `oc apply` on an existing
-   ConfigMap leaves its entries in place (checked against a local kube-apiserver; `oc replace -f`, or
-   `oc delete` and `oc apply`, erase them, and the sample says so).
+## Sample ConfigMap
 
 The sample ConfigMap (with a `_README` key that explains the entries; `_` cannot start a node name, which is a
 DNS subdomain name) and an entry sample are in the admin guide of `spyre-operator-docs`
-(`docs/admin-guide/health-override/`). If the operator should own the data one day, the clean way is a field in
+(`docs/admin-guide/health-override/`). If the operator should update the data one day, the clean way is a field in
 the `SpyreClusterPolicy` from which it renders the ConfigMap (see Later): there the policy is the source of
 truth, and manual edits are expected to be overwritten.
 
