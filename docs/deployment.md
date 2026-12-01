@@ -8,7 +8,7 @@ filesystem must be made accessible to the `spyre-health-checker` Pod via a
 
 ## RBAC
 
-The RAS reporter requires access to the Kubernetes API. The
+The failed pod log reporter requires access to the Kubernetes API. The
 `spyre-health-checker` ServiceAccount must be bound to a `ClusterRole`
 (not a namespaced `Role`) containing:
 
@@ -109,7 +109,7 @@ containers:
       - name: NODE_NAME
         valueFrom:
           fieldRef:
-            fieldPath: spec.nodeName   # required by the RAS pod watcher
+            fieldPath: spec.nodeName   # required by the Failed pod watcher
       # Optional: a slot that card management does not know (status na) is left to the other reporters.
       # Set this to "true" to report it UNSPECIFIED instead, so that it is not offered. The flag
       # --cardhealth-strict-na=true (one argument) does the same and wins over this variable.

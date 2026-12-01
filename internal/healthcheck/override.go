@@ -265,7 +265,7 @@ type applyResult struct {
 // (empty when the whole-node line or nothing applies).
 //
 // A device follows the line of its card, which is function 0 of its slot (reporter.PFAddressOf). Any
-// other function is a VF of that card, whatever type a reporter gave it: the RAS reporter types every
+// other function is a VF of that card, whatever type a reporter gave it: the failed pod log reporter types every
 // address it records as a PF. A line for a VF itself is never used, and a VF at function 0 has no PF to
 // name (an isolated VF), so only the whole-node line reaches it.
 func (e NodeEntry) modeFor(s types.DeviceState) (mode, line string) {

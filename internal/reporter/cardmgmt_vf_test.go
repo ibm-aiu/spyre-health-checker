@@ -17,16 +17,16 @@ import (
 
 var _ = Describe("card management states for PFs and VFs", func() {
 	discovered := []types.DeviceState{
-		{PciAddress: "0000:2d:00.0", Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE},
+		{PciAddress: knownCard, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE},
 		{PciAddress: "0000:2d:00.1", Type: pb.DEVICE_TYPE_VF, State: pb.DEVICE_STATE_ONLINE},
 		{PciAddress: "0000:2d:00.2", Type: pb.DEVICE_TYPE_VF, State: pb.DEVICE_STATE_ONLINE},
-		{PciAddress: "0000:3b:00.0", Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE},
+		{PciAddress: failedCard, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE},
 		{PciAddress: "0000:3b:00.1", Type: pb.DEVICE_TYPE_VF, State: pb.DEVICE_STATE_ONLINE},
 	}
 
 	Describe("PFSlots", func() {
 		It("returns only the physical functions", func() {
-			Expect(PFSlots(discovered)).To(Equal([]string{"0000:2d:00.0", "0000:3b:00.0"}))
+			Expect(PFSlots(discovered)).To(Equal([]string{knownCard, failedCard}))
 		})
 
 		It("returns an empty list when nothing was discovered", func() {
@@ -37,9 +37,9 @@ var _ = Describe("card management states for PFs and VFs", func() {
 	// PFAddressOf is also the rule of the node health override for the VFs of a PF.
 	DescribeTable("PFAddressOf gives function 0 of the same slot",
 		func(address, want string) { Expect(PFAddressOf(address)).To(Equal(want)) },
-		Entry("a VF", "0000:3b:00.2", "0000:3b:00.0"),
-		Entry("the first VF", "0000:3b:00.1", "0000:3b:00.0"),
-		Entry("a PF is its own PF", "0000:3b:00.0", "0000:3b:00.0"),
+		Entry("a VF", "0000:3b:00.2", failedCard),
+		Entry("the first VF", "0000:3b:00.1", failedCard),
+		Entry("a PF is its own PF", failedCard, failedCard),
 		Entry("another domain", "0483:70:00.7", "0483:70:00.0"),
 		Entry("an isolated VF at function 0 is its own PF", "0001:00:00.0", "0001:00:00.0"),
 		Entry("no function at all", "0000:3b:00", ""),
@@ -47,8 +47,8 @@ var _ = Describe("card management states for PFs and VFs", func() {
 
 	Describe("WithVFStates", func() {
 		pfStates := []types.DeviceState{
-			{PciAddress: "0000:2d:00.0", Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE},
-			{PciAddress: "0000:3b:00.0", Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_IN_ERROR},
+			{PciAddress: knownCard, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE},
+			{PciAddress: failedCard, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_IN_ERROR},
 		}
 
 		It("gives each VF the state of the PF in the same slot", func() {
@@ -68,7 +68,7 @@ var _ = Describe("card management states for PFs and VFs", func() {
 
 		It("gives a VF the detailed state of its PF (for example BOOTING)", func() {
 			booting := []types.DeviceState{
-				{PciAddress: "0000:2d:00.0", Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_BOOTING},
+				{PciAddress: knownCard, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_BOOTING},
 			}
 			states := WithVFStates(discovered, booting)
 			byAddr := map[string]types.DeviceState{}

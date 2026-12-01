@@ -4,13 +4,13 @@
 
 ## Overview
 
-Introduce `RASReporter` (`internal/reporter/ras.go`), a new highest-priority reporter
+Introduce `FailedPodLogReporter` (`internal/reporter/failedpodlog.go`), a new highest-priority reporter
 that watches Kubernetes pods on the local node, detects failures in workloads using IBM
 Spyre devices, and injects `DEVICE_STATE_IN_ERROR` entries into the existing
 `reporter.Merge()` pipeline.
 
 The reporter owns both the in-memory error map **and** the background goroutine that
-populates it. `main()` calls `rasReporter.Start(ctx, kubeClient, nodeName)` once; the
+populates it. `main()` calls `logReporter.Start(ctx, kubeClient, nodeName)` once; the
 goroutine exits cleanly when the context is cancelled on `SIGTERM`/`SIGINT`.
 
 ---
@@ -23,7 +23,7 @@ workload pod crashes due to a PCIe failure on a Spyre device, the existing `LSPC
 and `CardmgmtReporter` may still report the device as `ONLINE` -- because the hardware
 registers are intact but the device is functionally broken for that workload.
 
-`RASReporter` closes this gap by:
+`FailedPodLogReporter` closes this gap by:
 
 - Watching for pods in `Failed` phase or `CrashLoopBackOff` that request an
   `ibm.com/spyre_*` resource.
@@ -98,10 +98,10 @@ For any other watch error (e.g. transient network failure), the loop backs off b
 
 ## API
 
-### `RASReporter` struct
+### `FailedPodLogReporter` struct
 
 ```go
-type RASReporter struct {
+type FailedPodLogReporter struct {
     mu       sync.RWMutex
     errors   map[string]types.DeviceState // keyed by PCI address
     disabled atomic.Bool                  // set on permission error; stops the retry loop
@@ -112,29 +112,29 @@ type RASReporter struct {
 ### Constructor and logger
 
 ```go
-func NewRASReporter() *RASReporter
-func (r *RASReporter) SetLogger(l *zap.SugaredLogger)
+func NewFailedPodLogReporter() *FailedPodLogReporter
+func (r *FailedPodLogReporter) SetLogger(l *zap.SugaredLogger)
 ```
 
-`NewRASReporter` returns a reporter with an empty error map and a no-op logger.
+`NewFailedPodLogReporter` returns a reporter with an empty error map and a no-op logger.
 `SetLogger` must be called before `Start` if structured log output is desired.
 
 ### `types.Reporter` interface
 
 ```go
-func (r *RASReporter) Name()     string                        { return "ras" }
-func (r *RASReporter) Priority() int                           { return types.PriorityRAS }
-func (r *RASReporter) Collect()  ([]types.DeviceState, error)
+func (r *FailedPodLogReporter) Name()     string                        { return "log" }
+func (r *FailedPodLogReporter) Priority() int                           { return types.PriorityLog }
+func (r *FailedPodLogReporter) Collect()  ([]types.DeviceState, error)
 ```
 
 `Collect` acquires a read lock, snapshots the error map into a slice, calls `stamp()`
-to set `Source="ras"` and `Priority=PriorityRAS` on each entry, and returns. It never
+to set `Source="log"` and `Priority=PriorityLog` on each entry, and returns. It never
 returns an error.
 
 ### `Start`
 
 ```go
-func (r *RASReporter) Start(ctx context.Context, client kubernetes.Interface, nodeName string)
+func (r *FailedPodLogReporter) Start(ctx context.Context, client kubernetes.Interface, nodeName string)
 ```
 
 Launches the pod-watch goroutine and returns immediately. The goroutine runs the
@@ -162,9 +162,9 @@ Defined in [`pkg/types/types.go`](../pkg/types/types.go):
 |---|---|---|
 | `PriorityLSPCI` | 1 | `LSPCIReporter` -- hardware scan (lowest) |
 | `PriorityCardmgmt` | 5 | `CardmgmtReporter` -- card management service |
-| `PriorityRAS` | 10 | `RASReporter` -- RAS pod watcher (highest) |
+| `PriorityLog` | 10 | `FailedPodLogReporter` -- Failed pod watcher (highest) |
 
-`PriorityRAS = 10` ensures that a RAS-detected hardware error always outranks any
+`PriorityLog = 10` ensures that a RAS-detected hardware error always outranks any
 `ONLINE` assertion from lspci (1) or cardmgmt (5). The sticky-error rule in `Merge`
 then prevents a lower-priority `ONLINE` from displacing it:
 
@@ -186,21 +186,21 @@ defer s.Stop()
 ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 defer cancel()
 
-rasReporter := reporter.NewRASReporter()
-rasReporter.SetLogger(logger)
-reporters := buildReporters(*enabledReporters, rasReporter) // always appended
+logReporter := reporter.NewFailedPodLogReporter()
+logReporter.SetLogger(logger)
+reporters := buildReporters(*enabledReporters, logReporter) // always appended
 
 if cfg, err := rest.InClusterConfig(); err != nil {
-    logger.Warnf("RAS pod watcher disabled: not running in-cluster (%v)", err)
+    logger.Warnf("Failed pod watcher disabled: not running in-cluster (%v)", err)
 } else if kubeClient, err := kubernetes.NewForConfig(cfg); err != nil {
-    logger.Warnf("RAS pod watcher disabled: failed to build kube client (%v)", err)
+    logger.Warnf("Failed pod watcher disabled: failed to build kube client (%v)", err)
 } else {
-    rasReporter.Start(ctx, kubeClient, utils.NodeName)
+    logReporter.Start(ctx, kubeClient, utils.NodeName)
 }
 ```
 
 Failure to build the kube client is non-fatal -- the health-checker continues to
-function; `RASReporter.Collect()` returns empty with no error.
+function; `FailedPodLogReporter.Collect()` returns empty with no error.
 
 ---
 
@@ -208,16 +208,16 @@ function; `RASReporter.Collect()` returns empty with no error.
 
 ```
 internal/reporter/
-+--- ras.go               # RASReporter, Start, watchPods, fetchAndScanLogs,
-|                        # scanLines, scanContainerLogs, addRASError,
-|                        # containsRASError, extractSENPCIAddress,
-|                        # requestsSpyreResource, isFailedOrCrashLooping
-`--- ras_test.go          # full white-box test suite (Ginkgo v2 / Gomega)
++--- failedpodlog.go         # FailedPodLogReporter, Start, watchPods, fetchAndScanLogs,
+|                         # scanLines, scanContainerLogs, addRASError,
+|                         # containsRASError, extractSENPCIAddress,
+|                         # requestsSpyreResource, isFailedOrCrashLooping
+`--- failedpodlog_test.go    # full white-box test suite (Ginkgo v2 / Gomega)
     testdata/
-    `--- ras_timeout_log.txt  # real crash log used as a scanLines fixture
+    `--- failed_pod_timeout_log.txt  # real crash log used as a scanLines fixture
 
-pkg/types/types.go       # PriorityRAS = 10 added
-cmd/health-checker/main.go  # wired: NewRASReporter, Start, signal context
+pkg/types/types.go       # PriorityLog = 10 added
+cmd/health-checker/main.go  # wired: NewFailedPodLogReporter, Start, signal context
 ```
 
 ---
@@ -226,10 +226,10 @@ cmd/health-checker/main.go  # wired: NewRASReporter, Start, signal context
 
 | Decision | Rationale |
 |---|---|
-| Pod watcher lives inside `RASReporter` | Single cohesive unit -- the reporter owns both the error map and the goroutine that populates it; no separate package needed |
+| Pod watcher lives inside `FailedPodLogReporter` | Single cohesive unit -- the reporter owns both the error map and the goroutine that populates it; no separate package needed |
 | `ctx` cancellation as the shutdown signal | `main` passes a `signal.NotifyContext` context; on `SIGTERM`/`SIGINT` the context is cancelled and the watch loop exits before `s.Stop()` is called |
 | `defer cancel()` registered after `defer s.Stop()` | LIFO defers ensure context cancellation fires first, giving the watch goroutine a chance to exit before the server closes the update queue |
-| `PriorityRAS = 10` (highest) | RAS is a direct hardware signal from the workload's perspective; it must outrank card management (5) and lspci (1) |
+| `PriorityLog = 10` (highest) | RAS is a direct hardware signal from the workload's perspective; it must outrank card management (5) and lspci (1) |
 | In-memory map, reset on restart | No persistence layer needed; a restart re-scans surviving failed pods and repopulates only live errors |
 | `Start` is a no-op if kube client unavailable | Health-checker must still work outside Kubernetes (dev, CI); `Collect()` returns empty with no error |
 | `Previous: true` for CrashLoopBackOff containers | The container is currently waiting; the error lines are in the previous (crashed) run's log |
@@ -249,7 +249,7 @@ Tests live entirely inside `package reporter` (white-box) and are driven by
 content use `scanLines(io.Reader)` directly -- the fake kube client's `GetLogs` is
 hardwired to return `"fake logs"` and cannot be intercepted via reactors.
 
-### `ras_test.go` coverage
+### `failedpodlog_test.go` coverage
 
 **`containsRASError`** -- `DescribeTable`, 5 entries
 
@@ -288,16 +288,16 @@ hardwired to return `"fake logs"` and cannot be intercepted via reactors.
 | `Pending`, no crash | -> rejected |
 | `Succeeded` | -> rejected |
 
-**`RASReporter.addRASError and Collect`** -- `Describe`, 4 specs
+**`FailedPodLogReporter.addRASError and Collect`** -- `Describe`, 4 specs
 
 | Spec | Scenario |
 |---|---|
 | Empty reporter | `Collect()` returns empty slice, no error |
-| Single `addRASError` | Returns one `IN_ERROR` entry with `Source="ras"`, `Priority=PriorityRAS` |
+| Single `addRASError` | Returns one `IN_ERROR` entry with `Source="log"`, `Priority=PriorityLog` |
 | Same address twice | Idempotent -- one entry |
 | Two different addresses | Two entries |
 
-**`RASReporter.scanLines`** -- `DescribeTable`, 6 entries
+**`FailedPodLogReporter.scanLines`** -- `DescribeTable`, 6 entries
 
 | Entry | Scenario |
 |---|---|
@@ -306,9 +306,9 @@ hardwired to return `"fake logs"` and cannot be intercepted via reactors.
 | SEN then non-RAS line | Nothing recorded |
 | Two SEN+RAS pairs | Both addresses recorded |
 | Empty log | Nothing recorded |
-| `ras_timeout_log.txt` (real crash log) | `"0000:2e:00.0"` recorded |
+| `failed_pod_timeout_log.txt` (real crash log) | `"0000:2e:00.0"` recorded |
 
-**`RASReporter.watchPods lifecycle`** -- `DescribeTable`, 8 entries (fake kube client)
+**`FailedPodLogReporter.watchPods lifecycle`** -- `DescribeTable`, 8 entries (fake kube client)
 
 | Entry | Scenario |
 |---|---|
@@ -322,7 +322,7 @@ hardwired to return `"fake logs"` and cannot be intercepted via reactors.
 | Watch returns generic error | Not disabled, `watchPods` returns |
 | ctx cancelled | Exits cleanly, nothing recorded |
 
-**`RASReporter.Start retry loop`** -- `DescribeTable`, 3 entries
+**`FailedPodLogReporter.Start retry loop`** -- `DescribeTable`, 3 entries
 
 | Entry | Scenario |
 |---|---|
@@ -334,14 +334,14 @@ hardwired to return `"fake logs"` and cannot be intercepted via reactors.
 > to avoid a data race between the reactor goroutine (write) and the test body (read)
 > after `<-ctx.Done()`.
 
-**`Merge with RASReporter`** -- `DescribeTable`, 4 entries
+**`Merge with FailedPodLogReporter`** -- `DescribeTable`, 4 entries
 
 | Entry | Scenario |
 |---|---|
-| Empty RASReporter + lspci ONLINE | `ONLINE` from lspci |
-| RASReporter `IN_ERROR` + lspci `ONLINE`, same address | `IN_ERROR` from RAS (priority 10 wins) |
-| RASReporter `IN_ERROR` + cardmgmt `IN_ERROR`, same address | `IN_ERROR` from RAS (higher priority wins) |
-| RASReporter `IN_ERROR` for different address than lspci | Both entries present |
+| Empty FailedPodLogReporter + lspci ONLINE | `ONLINE` from lspci |
+| FailedPodLogReporter `IN_ERROR` + lspci `ONLINE`, same address | `IN_ERROR` from RAS (priority 10 wins) |
+| FailedPodLogReporter `IN_ERROR` + cardmgmt `IN_ERROR`, same address | `IN_ERROR` from RAS (higher priority wins) |
+| FailedPodLogReporter `IN_ERROR` for different address than lspci | Both entries present |
 
 Run the full suite:
 
@@ -376,14 +376,14 @@ With multiple devices this is an effective denial-of-service against the Spyre d
 pool on that node.
 
 **Mitigation:**
-Introduce a new CLI flag `--ras-watcher-limit-namespaces` that accepts a
-comma-separated list of trusted namespaces. When set, the RAS watcher ignores pods
+Introduce a new CLI flag `--failed-log-watcher-limit-namespaces` that accepts a
+comma-separated list of trusted namespaces. When set, the failed pod watcher ignores pods
 that originate from any namespace not in the list. The default (empty) preserves the
 current behaviour of watching all namespaces.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--ras-watcher-limit-namespaces` | `""` (empty) | Comma-separated trusted namespaces. Empty = all namespaces (backwards-compatible). |
+| `--failed-log-watcher-limit-namespaces` | `""` (empty) | Comma-separated trusted namespaces. Empty = all namespaces (backwards-compatible). |
 
 Operators deploying in multi-tenant clusters should set this flag to the namespace(s)
 where legitimate Spyre workloads run, preventing tenant workloads in other namespaces

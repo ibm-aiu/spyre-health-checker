@@ -19,9 +19,9 @@ import (
 type pseudoTC struct {
 	// checkCollect, when set, is called with the full Collect() result.
 	checkCollect func(states []types.DeviceState)
-	// mergeRASAddr, when non-empty, injects a RAS error for that address and
+	// mergeLogAddr, when non-empty, injects a RAS error for that address and
 	// verifies it wins over the pseudo ONLINE state after Merge.
-	mergeRASAddr string
+	mergeLogAddr string
 }
 
 var _ = DescribeTable("PseudoReporter",
@@ -34,22 +34,22 @@ var _ = DescribeTable("PseudoReporter",
 			tc.checkCollect(states)
 		}
 
-		if tc.mergeRASAddr != "" {
-			ras := NewRASReporter()
-			ras.addRASError(tc.mergeRASAddr)
+		if tc.mergeLogAddr != "" {
+			logRep := NewFailedPodLogReporter()
+			logRep.addRASError(tc.mergeLogAddr)
 
-			merged, mergeErr := Merge([]types.Reporter{r, ras})
+			merged, mergeErr := Merge([]types.Reporter{r, logRep})
 			Expect(mergeErr).To(BeNil())
 
 			byAddr := make(map[string]types.DeviceState, len(merged))
 			for _, s := range merged {
 				byAddr[s.PciAddress] = s
 			}
-			got, ok := byAddr[tc.mergeRASAddr]
-			Expect(ok).To(BeTrue(), "address %s missing from merged result", tc.mergeRASAddr)
+			got, ok := byAddr[tc.mergeLogAddr]
+			Expect(ok).To(BeTrue(), "address %s missing from merged result", tc.mergeLogAddr)
 			Expect(got.State).To(Equal(pb.DEVICE_STATE_IN_ERROR),
-				"RASReporter should override pseudo ONLINE for %s", tc.mergeRASAddr)
-			Expect(got.Source).To(Equal(RASSource))
+				"FailedPodLogReporter should override pseudo ONLINE for %s", tc.mergeLogAddr)
+			Expect(got.Source).To(Equal(LogSource))
 		}
 	},
 
@@ -91,9 +91,9 @@ var _ = DescribeTable("PseudoReporter",
 			Expect(hasError).To(BeTrue(), "expected at least one IN_ERROR pseudo state")
 		}}),
 
-	Entry("RASReporter overrides pseudo ONLINE for a known good PF via Merge",
-		pseudoTC{mergeRASAddr: "0000:1a:00.0"}),
+	Entry("FailedPodLogReporter overrides pseudo ONLINE for a known good PF via Merge",
+		pseudoTC{mergeLogAddr: "0000:1a:00.0"}),
 
-	Entry("RASReporter overrides pseudo ONLINE for a second good PF via Merge",
-		pseudoTC{mergeRASAddr: "0000:40:00.0"}),
+	Entry("FailedPodLogReporter overrides pseudo ONLINE for a second good PF via Merge",
+		pseudoTC{mergeLogAddr: "0000:40:00.0"}),
 )

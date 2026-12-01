@@ -15,7 +15,7 @@ import (
 // PseudoReporter is a types.Reporter that returns the static pseudo-device
 // health list defined in utils.GetPseudoDeviceHealths(). It carries the same
 // priority as LSPCIReporter (PriorityLSPCI = 1) so that a higher-priority
-// RASReporter can override its states in pseudo mode, exactly as it would in
+// FailedPodLogReporter can override its states in pseudo mode, exactly as it would in
 // production with the real lspci reporter.
 type PseudoReporter struct{}
 

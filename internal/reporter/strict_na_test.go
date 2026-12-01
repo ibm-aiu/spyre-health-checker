@@ -71,15 +71,15 @@ var _ = Describe("CheckStrayArgs", func() {
 				Expect(err.Error()).NotTo(ContainSubstring("write --"))
 			}
 		},
-		// spec.healthChecker.args: ["--cardhealth-strict-na", "true", "--timer", "5s"]
-		Entry("true as its own argument, with the form that works", true, []string{"true", "--timer", "5s"}, true, true),
+		// spec.healthChecker.args: ["--cardhealth-strict-na", "true", timerFlag, "5s"]
+		Entry("true as its own argument, with the form that works", true, []string{"true", timerFlag, "5s"}, true, true),
 		Entry("false as its own argument", true, []string{"false"}, true, true),
 		Entry("any case", true, []string{"TRUE"}, true, true),
 		Entry("1", true, []string{"1"}, true, true),
 		// Go does not read yes as a boolean, but flag parsing stops at it just the same
-		Entry("yes: not a boolean, so no hint", true, []string{"yes", "--timer", "5s"}, true, false),
+		Entry("yes: not a boolean, so no hint", true, []string{"yes", timerFlag, "5s"}, true, false),
 		Entry("any other word", true, []string{"some-file"}, true, false),
-		Entry("the flag was not given", false, []string{"true", "--timer", "5s"}, false, false),
+		Entry("the flag was not given", false, []string{"true", timerFlag, "5s"}, false, false),
 		Entry("no argument is left", true, nil, false, false),
 	)
 
@@ -130,6 +130,8 @@ const (
 	knownVF     = "0000:2d:00.1"
 	failedCard  = "0000:3b:00.0" // lspci: fine
 	failedVF    = "0000:3b:00.1"
+
+	timerFlag = "--timer" // an unrelated flag that follows --cardhealth-strict-na
 )
 
 var _ = Describe("card management answering na, with the lspci and cardmgmt reporters", func() {
@@ -236,7 +238,7 @@ var _ = Describe("card management answering na, with the lspci and cardmgmt repo
 
 		It("returns the error of the discoverer, and not an empty result, so that the failure is seen", func() {
 			start(someNA)
-			failing := &errReporter{name: "lspci"}
+			failing := &errReporter{name: LsPCISource}
 			states, err := NewCardmgmtReporter(failing, client).Collect()
 			Expect(err).To(MatchError(ContainSubstring("collect failed")))
 			Expect(states).To(BeEmpty())
@@ -244,7 +246,7 @@ var _ = Describe("card management answering na, with the lspci and cardmgmt repo
 
 		It("returns nothing, without an error, when the discoverer finds no device", func() {
 			start(someNA)
-			states, err := NewCardmgmtReporter(&stubReporter{name: "lspci"}, client).Collect()
+			states, err := NewCardmgmtReporter(&stubReporter{name: LsPCISource}, client).Collect()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(states).To(BeEmpty())
 		})
@@ -259,13 +261,13 @@ var _ = Describe("card management answering na, with the lspci and cardmgmt repo
 			})
 
 			It("does not ask the sidecar, so there is no error, when the discoverer finds no device", func() {
-				states, err := NewCardmgmtReporter(&stubReporter{name: "lspci"}, broken).Collect()
+				states, err := NewCardmgmtReporter(&stubReporter{name: LsPCISource}, broken).Collect()
 				Expect(err).NotTo(HaveOccurred())
 				Expect(states).To(BeEmpty())
 			})
 
 			It("returns the error of the client when there are devices to ask about", func() {
-				one := &stubReporter{name: "lspci", states: []types.DeviceState{
+				one := &stubReporter{name: LsPCISource, states: []types.DeviceState{
 					{PciAddress: naGoodCard, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE}}}
 				_, err := NewCardmgmtReporter(one, broken).Collect()
 				Expect(err).To(HaveOccurred())
@@ -293,7 +295,7 @@ var _ = Describe("card management answering na, with the lspci and cardmgmt repo
 				if a == naFaultCard || a == naFaultVF {
 					want = pb.DEVICE_STATE_IN_ERROR
 				}
-				expect(states, a, want, "lspci")
+				expect(states, a, want, LsPCISource)
 			}
 		})
 	})
@@ -316,10 +318,10 @@ var _ = Describe("card management answering na, with the lspci and cardmgmt repo
 		It("merged: a card with na keeps the state lspci gave it, a fault included", func() {
 			states := merged()
 			Expect(states).To(HaveLen(len(allAddresses)))
-			expect(states, naGoodCard, pb.DEVICE_STATE_ONLINE, "lspci")
-			expect(states, naGoodVF, pb.DEVICE_STATE_ONLINE, "lspci")
-			expect(states, naFaultCard, pb.DEVICE_STATE_IN_ERROR, "lspci")
-			expect(states, naFaultVF, pb.DEVICE_STATE_IN_ERROR, "lspci")
+			expect(states, naGoodCard, pb.DEVICE_STATE_ONLINE, LsPCISource)
+			expect(states, naGoodVF, pb.DEVICE_STATE_ONLINE, LsPCISource)
+			expect(states, naFaultCard, pb.DEVICE_STATE_IN_ERROR, LsPCISource)
+			expect(states, naFaultVF, pb.DEVICE_STATE_IN_ERROR, LsPCISource)
 		})
 
 		It("merged: a card that card management knows follows card management, a fault it reports included", func() {
@@ -384,7 +386,7 @@ var _ = Describe("card management answering na, with the lspci and cardmgmt repo
 
 		It("goes back to leaving na to the other reporters when strict mode is turned off again", func() {
 			client.SetStrictNA(false)
-			expect(merged(), naGoodCard, pb.DEVICE_STATE_ONLINE, "lspci")
+			expect(merged(), naGoodCard, pb.DEVICE_STATE_ONLINE, LsPCISource)
 		})
 	})
 
