@@ -32,7 +32,7 @@ printed at the end.
 ## Run a specific package
 
 ```bash
-# reporter package only (LSPCIReporter, CardmgmtReporter, RASReporter, cardmgmt client)
+# reporter package only (LSPCIReporter, CardmgmtReporter, FailedPodLogReporter, cardmgmt client)
 go test -race ./internal/reporter/... -v
 
 # healthcheck package
@@ -50,7 +50,7 @@ go test -race ./internal/utils/... -v
 | Package | Suite | Key coverage |
 |---|---|---|
 | `internal/reporter` | `reporter_suite_test.go` | `Merge()` conflict resolution, all four override matrix cases, partial failure, LSPCIReporter parsing (14 devices), `stamp()`, `CardmgmtReporter`, `PseudoReporter` |
-| `internal/reporter` | `ras_test.go` | `RASReporter`: log scanning, SEN/RAS marker extraction, pod qualification, watch lifecycle, permission-error disable, retry loop, `Merge` integration |
+| `internal/reporter` | `failedpodlog_test.go` | `FailedPodLogReporter`: log scanning, SEN/RAS marker extraction, pod qualification, watch lifecycle, permission-error disable, retry loop, `Merge` integration |
 | `internal/reporter` | `cardmgmt_client_test.go` | `CardHealthClient` (mTLS): status mapping (0.0.4 and 0.0.5 values), `na` handling and `ParseStrictNA`, error-code skipping, multi-slot, empty slot list, TLS cert-load failure |
 | `internal/reporter` | `strict_na_test.go` | Strict `na` mode with the real lspci and cardmgmt reporters (a fake `lspci` on `PATH` and a fake sidecar), strict off and on: what each reporter returns and what `Merge` makes of them, a card management that answers `na` for every slot, the PF-only wiring of the cardmgmt reporter; `ResolveStrictNA` (flag, variable, default) and the check for a stray argument after the flag |
 | `internal/healthcheck` | `healthcheck_test.go` | `Vitals.UpdateStates()`, `GetVitalStates()`, driver-check skips pseudo sources |
@@ -95,6 +95,6 @@ Detailed design documents are in the [`enhancements/`](../enhancements/) directo
 - [`enhancements/reporter-framework.md`](../enhancements/reporter-framework.md) --
   reporter interface, `Merge()` algorithm, override matrix, design decisions, and
   test coverage for `LSPCIReporter` and `CardmgmtReporter`.
-- [`enhancements/ras-watcher-reporter.md`](../enhancements/ras-watcher-reporter.md) --
-  full RAS reporter specification: pod qualification, log scanning algorithm,
+- [`enhancements/failed-pod-log-reporter.md`](../enhancements/failed-pod-log-reporter.md) --
+  full failed pod log reporter specification: pod qualification, log scanning algorithm,
   RBAC, security risk and mitigation, retry behaviour, and complete test coverage.

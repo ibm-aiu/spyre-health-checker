@@ -31,7 +31,7 @@ DRA driver need no code change: they see ordinary state changes. The states stay
 
 ## Motivation
 
-Every input today is a detector (lspci, cardmgmt, RAS, driver check). An administrator who knows
+Every input today is a detector (lspci, cardmgmt, failed pod log, driver check). An administrator who knows
 something the detectors do not, such as a card about to be serviced or a false RAS error, has no
 supported way to say so.
 
@@ -91,7 +91,7 @@ Rules:
 - **A line for a VF is refused**, with a warning that names the PF (or says the VF has no PF). The VF
   follows its PF's line or the whole-node line.
 - **The function number decides, not the reported type.** Function 0 of a slot is the card and every
-  other function is one of its VFs, even when a reporter typed it as a PF: the RAS reporter gives every
+  other function is one of its VFs, even when a reporter typed it as a PF: the failed pod log reporter gives every
   address it records the type PF, and a RAS error that replaces a VF's lspci state brings that type
   with it. Without this rule a line for the PF would not reach such a VF, which is the case where a
   false RAS error needs clearing. Allowing VF lines later would break nobody; refusing
@@ -116,7 +116,7 @@ In `Vitals.UpdateStates()`:
 Merge(reporters)  ->  updateDriverStatus  ->  applyOverride  ->  published
 ```
 
-- `Merge` cannot do this: an `IN_ERROR` is never turned back to `ONLINE`, and no priority beats RAS
+- `Merge` cannot do this: an `IN_ERROR` is never turned back to `ONLINE`, and no priority beats the log reporter
   (10). The override is a separate step that rewrites the merged result.
 - When a reporter fails, the override is still applied: `UpdateStates()` publishes a result anyway (the
   partial one at start-up, the last complete one later) and runs the driver check and the override on
@@ -148,8 +148,8 @@ Merge(reporters)  ->  updateDriverStatus  ->  applyOverride  ->  published
 
 - The rule in `Merge` is `s.Priority > existing.Priority && (existing.State == ONLINE || s.State != ONLINE)`:
   an `ONLINE` never replaces an `IN_ERROR`, whatever its priority. A reporter could force `unhealthy`
-  (with a priority above RAS), but `healthy` would only work if that reporter ran first, and the order
-  is just the order in `buildReporters` (RAS is always appended last). That is too fragile.
+  (with a priority above the log reporter), but `healthy` would only work if that reporter ran first, and the order
+  is just the order in `buildReporters` (the log reporter is always appended last). That is too fragile.
 - Making it robust would need a special case in `Merge`, the function whose rule the docs call a
   safety property: no reporter can silently clear an error. A separate step leaves `Merge` unchanged
   and keeps the override visible in one place.
@@ -166,7 +166,7 @@ Merge(reporters)  ->  updateDriverStatus  ->  applyOverride  ->  published
   directory.
 - `UpdateStates()` reads the file on every check, right after `Merge`. The file is tiny, so there is
   no goroutine, no file watcher (`fsnotify` is not a dependency) and no extra channel in `main()`.
-- The first check runs inside `server.NewServer(vitals)`, before the RAS watcher starts in `main()`.
+- The first check runs inside `server.NewServer(vitals)`, before the failed pod watcher starts in `main()`.
   It reads the file too, so a restart never publishes the detector state without the override. The
   path is therefore set on `Vitals` (for example through `NewVitals`), not started later.
 - The last entry read is kept in memory, to log changes and to survive a read error. A change is logged

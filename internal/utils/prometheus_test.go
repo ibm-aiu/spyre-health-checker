@@ -23,6 +23,10 @@ const (
 	TestPCIAddress  = "0000:1a:00.0"
 	TestPCIAddress2 = "0000:1b:00.0"
 	LsPCISource     = "lspci"
+
+	overrideHealthy   = "test-node/healthy"
+	overrideUnhealthy = "test-node/unhealthy"
+	overrideIgnored   = "test-node/ignored"
 )
 
 var _ = Describe("Prometheus metrics", func() {
@@ -153,19 +157,19 @@ var _ = Describe("Prometheus metrics", func() {
 		It("always exposes the three series, all zero when there is no override", func() {
 			UpdateOverrideMetric(0, 0, 0)
 			Expect(gatherOverride()).To(Equal(map[string]float64{
-				"test-node/healthy": 0, "test-node/unhealthy": 0, "test-node/ignored": 0,
+				overrideHealthy: 0, overrideUnhealthy: 0, overrideIgnored: 0,
 			}))
 		})
 
 		It("holds the number of devices per mode, and replaces the numbers at every update", func() {
 			UpdateOverrideMetric(2, 1, 3)
 			Expect(gatherOverride()).To(Equal(map[string]float64{
-				"test-node/healthy": 2, "test-node/unhealthy": 1, "test-node/ignored": 3,
+				overrideHealthy: 2, overrideUnhealthy: 1, overrideIgnored: 3,
 			}))
 
 			UpdateOverrideMetric(0, 4, 0)
 			Expect(gatherOverride()).To(Equal(map[string]float64{
-				"test-node/healthy": 0, "test-node/unhealthy": 4, "test-node/ignored": 0,
+				overrideHealthy: 0, overrideUnhealthy: 4, overrideIgnored: 0,
 			}))
 		})
 

@@ -15,6 +15,9 @@ import (
 	types "github.com/ibm-aiu/spyre-health-checker/pkg/types"
 )
 
+// labelNode is the label that carries the node name on every series.
+const labelNode = "node"
+
 // One series per device-state tuple that exists in vitals.States.
 var SpyreDeviceState *prometheus.GaugeVec
 
@@ -30,7 +33,7 @@ func newHealthOverrideGauge() *prometheus.GaugeVec {
 			Help: "Node health override in effect (ConfigMap spyre-health-override): " +
 				"mode is none, healthy, unhealthy or invalid.",
 		},
-		[]string{"node", "mode"},
+		[]string{labelNode, "mode"},
 	)
 }
 
@@ -41,7 +44,7 @@ func newDeviceStateGauge() *prometheus.GaugeVec {
 			Name:      "device_state",
 			Help:      "Current state for each Spyre device.",
 		},
-		[]string{"node", "pci_address", "devicetype", "state", "source"},
+		[]string{labelNode, "pci_address", "devicetype", "state", "source"},
 	)
 }
 
@@ -74,7 +77,7 @@ func UpdateDeviceMetrics(states []types.DeviceState) {
 
 	for _, s := range states {
 		SpyreDeviceState.With(prometheus.Labels{
-			"node":        node,
+			labelNode:     node,
 			"pci_address": s.PciAddress,
 			"devicetype":  enumDeviceType(s.Type),
 			"state":       enumDeviceState(s.State),
@@ -90,7 +93,7 @@ func UpdateOverrideMetric(healthy, unhealthy, ignored int) {
 		return
 	}
 	for mode, n := range map[string]int{"healthy": healthy, "unhealthy": unhealthy, "ignored": ignored} {
-		SpyreHealthOverride.With(prometheus.Labels{"node": NodeName, "mode": mode}).Set(float64(n))
+		SpyreHealthOverride.With(prometheus.Labels{labelNode: NodeName, "mode": mode}).Set(float64(n))
 	}
 }
 

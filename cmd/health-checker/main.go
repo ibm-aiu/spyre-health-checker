@@ -35,13 +35,13 @@ func getEnvOrDefault(key, defaultValue string) string {
 }
 
 // buildReporters creates a slice of reporters from a comma-separated string.
-// rasReporter and cardHealthClient must be fully configured before this call.
+// logReporter and cardHealthClient must be fully configured before this call.
 // When PSEUDO_DEVICE_MODE=1, hardware reporters are replaced by PseudoReporter;
-// RASReporter is always appended unconditionally regardless of mode.
-func buildReporters(reporterNames string, rasReporter *reporter.RASReporter,
+// FailedPodLogReporter is always appended unconditionally regardless of mode.
+func buildReporters(reporterNames string, logReporter *reporter.FailedPodLogReporter,
 	cardHealthClient *reporter.CardHealthClient) []types.Reporter {
 	if utils.IsPseudoDeviceMode() {
-		return []types.Reporter{&reporter.PseudoReporter{}, rasReporter}
+		return []types.Reporter{&reporter.PseudoReporter{}, logReporter}
 	}
 	names := strings.Split(strings.TrimSpace(reporterNames), ",")
 	var reporters []types.Reporter
@@ -59,7 +59,7 @@ func buildReporters(reporterNames string, rasReporter *reporter.RASReporter,
 		// Default to lspci if no valid reporters were found
 		reporters = append(reporters, &reporter.LSPCIReporter{})
 	}
-	reporters = append(reporters, rasReporter)
+	reporters = append(reporters, logReporter)
 	return reporters
 }
 
@@ -93,10 +93,10 @@ var (
 		getEnvOrDefault("SPYRE_TLS_CA", "/etc/spyre-health-checker/certs/ca.crt"),
 		"Path to CA certificate file (can be set via SPYRE_TLS_CA env var)",
 	)
-	rasWatcherNamespaces = flag.String(
-		"ras-watcher-limit-namespaces",
+	failedLogWatcherNamespaces = flag.String(
+		"failed-log-watcher-limit-namespaces",
 		"",
-		"Comma-separated list of namespaces the RAS pod watcher trusts. Empty (default) watches all namespaces.",
+		"Comma-separated list of namespaces the Failed pod watcher trusts. Empty (default) watches all namespaces.",
 	)
 	cardHealthSocket = flag.String(
 		"cardhealth-socket",
@@ -131,12 +131,12 @@ func main() {
 
 	server.SetLogger(logger)
 
-	rasReporter := reporter.NewRASReporter()
-	rasReporter.SetLogger(logger)
-	if *rasWatcherNamespaces != "" {
-		nsList := strings.Split(*rasWatcherNamespaces, ",")
-		rasReporter.SetAllowedNamespaces(nsList)
-		logger.Infof("RAS pod watcher namespace allowlist: %v", nsList)
+	logReporter := reporter.NewFailedPodLogReporter()
+	logReporter.SetLogger(logger)
+	if *failedLogWatcherNamespaces != "" {
+		nsList := strings.Split(*failedLogWatcherNamespaces, ",")
+		logReporter.SetAllowedNamespaces(nsList)
+		logger.Infof("Failed pod watcher namespace allowlist: %v", nsList)
 	}
 
 	cardHealthClient := reporter.NewCardHealthClient(*cardHealthSocket, *tlsCert, *tlsKey, *tlsCA, *cardHealthServerName)
@@ -163,7 +163,7 @@ func main() {
 		logger.Infof("cardmgmt reporter: per-slot debug logging enabled")
 	}
 
-	reporters := buildReporters(*enabledReporters, rasReporter, cardHealthClient)
+	reporters := buildReporters(*enabledReporters, logReporter, cardHealthClient)
 	logger.Infof("Enabled reporters: %v", *enabledReporters)
 	vitals := healthcheck.NewVitals(reporters)
 
@@ -204,14 +204,14 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 
-	// Start the RAS pod watcher; non-fatal if not running in-cluster.
+	// Start the Failed pod watcher; non-fatal if not running in-cluster.
 	if cfg, err := rest.InClusterConfig(); err != nil {
-		logger.Warnf("RAS pod watcher disabled: not running in-cluster (%v)", err)
+		logger.Warnf("Failed pod watcher disabled: not running in-cluster (%v)", err)
 	} else if kubeClient, err := kubernetes.NewForConfig(cfg); err != nil {
-		logger.Warnf("RAS pod watcher disabled: failed to build kube client (%v)", err)
+		logger.Warnf("Failed pod watcher disabled: failed to build kube client (%v)", err)
 	} else {
-		logger.Infof("Starting RAS pod watcher for node %q", utils.NodeName)
-		rasReporter.Start(ctx, kubeClient, utils.NodeName)
+		logger.Infof("Starting Failed pod watcher for node %q", utils.NodeName)
+		logReporter.Start(ctx, kubeClient, utils.NodeName)
 	}
 
 	utils.InitMetrics(prometheus.DefaultRegisterer)
