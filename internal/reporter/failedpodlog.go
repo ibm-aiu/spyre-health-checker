@@ -52,7 +52,7 @@ const logTailLines int64 = 100
 // watchRetryDelay is the back-off between watch re-establishment attempts.
 const watchRetryDelay = 5 * time.Second
 
-// RASReporter is a types.Reporter that carries the highest priority. It owns
+// FailedPodLogReporter is a types.Reporter that carries the highest priority. It owns
 // both the in-memory error map and the pod-watch goroutine that populates it.
 //
 // Start must be called once from main() to begin watching. The goroutine exits
@@ -64,7 +64,7 @@ const watchRetryDelay = 5 * time.Second
 // Unauthorized) on a Watch or GetLogs call, the reporter logs a warning and
 // disables itself permanently -- the retry loop stops and Collect() continues
 // to return whatever errors were accumulated before the permission failure.
-type RASReporter struct {
+type FailedPodLogReporter struct {
 	mu                sync.RWMutex
 	errors            map[string]types.DeviceState // keyed by PCI address
 	disabled          atomic.Bool                  // set on permission error; stops the retry loop
@@ -72,19 +72,19 @@ type RASReporter struct {
 	allowedNamespaces map[string]struct{} // nil = watch all namespaces
 }
 
-// NewRASReporter creates an empty RASReporter with a no-op logger.
+// NewFailedPodLogReporter creates an empty FailedPodLogReporter with a no-op logger.
 // Call SetLogger to attach a real logger before Start.
-func NewRASReporter() *RASReporter {
-	return &RASReporter{
+func NewFailedPodLogReporter() *FailedPodLogReporter {
+	return &FailedPodLogReporter{
 		errors: make(map[string]types.DeviceState),
 		log:    zap.NewNop().Sugar(),
 	}
 }
 
-// SetAllowedNamespaces restricts the RAS watcher to the given namespaces.
+// SetAllowedNamespaces restricts the failed pod watcher to the given namespaces.
 // An empty slice means "watch all namespaces" (the default).
 // Must be called before Start.
-func (r *RASReporter) SetAllowedNamespaces(namespaces []string) {
+func (r *FailedPodLogReporter) SetAllowedNamespaces(namespaces []string) {
 	if len(namespaces) == 0 {
 		r.allowedNamespaces = nil
 		return
@@ -97,7 +97,7 @@ func (r *RASReporter) SetAllowedNamespaces(namespaces []string) {
 }
 
 // SetLogger attaches a logger to the reporter. Must be called before Start.
-func (r *RASReporter) SetLogger(l *zap.SugaredLogger) {
+func (r *FailedPodLogReporter) SetLogger(l *zap.SugaredLogger) {
 	if l == nil {
 		r.log = zap.NewNop().Sugar()
 		return
@@ -105,12 +105,12 @@ func (r *RASReporter) SetLogger(l *zap.SugaredLogger) {
 	r.log = l
 }
 
-func (r *RASReporter) Name() string  { return "ras" }
-func (r *RASReporter) Priority() int { return types.PriorityRAS }
+func (r *FailedPodLogReporter) Name() string  { return "log" }
+func (r *FailedPodLogReporter) Priority() int { return types.PriorityLog }
 
 // Collect returns a snapshot of all currently known RAS-error states, each
-// stamped with Source="ras" and Priority=PriorityRAS.
-func (r *RASReporter) Collect() ([]types.DeviceState, error) {
+// stamped with Source="log" and Priority=PriorityLog.
+func (r *FailedPodLogReporter) Collect() ([]types.DeviceState, error) {
 	r.mu.RLock()
 	states := make([]types.DeviceState, 0, len(r.errors))
 	for _, s := range r.errors {
@@ -124,7 +124,7 @@ func (r *RASReporter) Collect() ([]types.DeviceState, error) {
 // Start launches the pod-watch goroutine and returns immediately. The goroutine
 // exits when ctx is cancelled or a permission error disables the reporter.
 // It must be called at most once.
-func (r *RASReporter) Start(ctx context.Context, client kubernetes.Interface, nodeName string) {
+func (r *FailedPodLogReporter) Start(ctx context.Context, client kubernetes.Interface, nodeName string) {
 	go func() {
 		for {
 			r.watchPods(ctx, client, nodeName)
@@ -146,7 +146,7 @@ func (r *RASReporter) Start(ctx context.Context, client kubernetes.Interface, no
 
 // addRASError records pciAddress as IN_ERROR. Thread-safe; called only by the
 // internal watch loop.
-func (r *RASReporter) addRASError(pciAddress string) {
+func (r *FailedPodLogReporter) addRASError(pciAddress string) {
 	r.mu.Lock()
 	r.errors[pciAddress] = types.DeviceState{
 		PciAddress: pciAddress,
@@ -163,19 +163,19 @@ func (r *RASReporter) addRASError(pciAddress string) {
 // watchPods performs a single list/watch cycle for pods on nodeName. It returns
 // when the watch channel is closed, ctx is cancelled, or an error occurs.
 // On a permission error it disables the reporter and returns.
-func (r *RASReporter) watchPods(ctx context.Context, client kubernetes.Interface, nodeName string) {
+func (r *FailedPodLogReporter) watchPods(ctx context.Context, client kubernetes.Interface, nodeName string) {
 	fieldSel := fields.OneTermEqualSelector("spec.nodeName", nodeName).String()
 	watcher, err := client.CoreV1().Pods("").Watch(ctx, metav1.ListOptions{
 		FieldSelector: fieldSel,
 	})
 	if err != nil {
 		if k8serrors.IsForbidden(err) || k8serrors.IsUnauthorized(err) {
-			r.log.Warnf("RAS pod watcher disabled: no permission to watch pods (%v)", err)
+			r.log.Warnf("Failed pod watcher disabled: no permission to watch pods (%v)", err)
 			r.disabled.Store(true)
 		}
 		return
 	}
-	r.log.Infof("RAS pod watcher started, watching pods on node %q", nodeName)
+	r.log.Infof("Failed pod watcher started, watching pods on node %q", nodeName)
 	defer watcher.Stop()
 
 	for {
@@ -193,7 +193,7 @@ func (r *RASReporter) watchPods(ctx context.Context, client kubernetes.Interface
 			if !ok || r.skipPod(ctx, client, pod) {
 				continue
 			}
-			r.log.Infof("RAS pod watcher: failed pod detected %s/%s (phase=%s)", pod.Namespace, pod.Name, pod.Status.Phase)
+			r.log.Infof("Failed pod watcher: failed pod detected %s/%s (phase=%s)", pod.Namespace, pod.Name, pod.Status.Phase)
 			r.fetchAndScanLogs(ctx, client, pod)
 		}
 	}
@@ -204,7 +204,7 @@ func (r *RASReporter) watchPods(ctx context.Context, client kubernetes.Interface
 // devices either through an ibm.com/spyre_* resource request (device plugin)
 // or through a spyre.ibm.com DRA ResourceClaim. The DRA check calls the API,
 // so it runs last and only when the resource-prefix check did not match.
-func (r *RASReporter) skipPod(ctx context.Context, client kubernetes.Interface, pod *corev1.Pod) bool {
+func (r *FailedPodLogReporter) skipPod(ctx context.Context, client kubernetes.Interface, pod *corev1.Pod) bool {
 	if !isFailedOrCrashLooping(pod) {
 		return true
 	}
@@ -241,11 +241,12 @@ func podClaimNames(pod *corev1.Pod) []string {
 // usesSpyreDRAClaim returns true when any ResourceClaim used by the pod has an
 // allocated device whose driver is spyre.ibm.com. If a claim cannot be read
 // (e.g. deleted or forbidden) it is ignored and does not count as a Spyre claim.
-func (r *RASReporter) usesSpyreDRAClaim(ctx context.Context, client kubernetes.Interface, pod *corev1.Pod) bool {
+func (r *FailedPodLogReporter) usesSpyreDRAClaim(ctx context.Context,
+	client kubernetes.Interface, pod *corev1.Pod) bool {
 	for _, name := range podClaimNames(pod) {
 		claim, err := client.ResourceV1().ResourceClaims(pod.Namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			r.log.Warnf("RAS pod watcher: cannot get ResourceClaim %s/%s (%v)", pod.Namespace, name, err)
+			r.log.Warnf("Failed pod watcher: cannot get ResourceClaim %s/%s (%v)", pod.Namespace, name, err)
 			continue
 		}
 		if claim.Status.Allocation == nil {
@@ -299,7 +300,7 @@ func isFailedOrCrashLooping(pod *corev1.Pod) bool {
 // PodLogOptions.Previous is set to true for those containers.
 // For Failed-phase pods the container has terminated and its log is the
 // current one (Previous: false).
-func (r *RASReporter) fetchAndScanLogs(ctx context.Context, client kubernetes.Interface, pod *corev1.Pod) {
+func (r *FailedPodLogReporter) fetchAndScanLogs(ctx context.Context, client kubernetes.Interface, pod *corev1.Pod) {
 	// Build a lookup from container name -> whether it is crash-looping.
 	crashLooping := make(map[string]bool, len(pod.Status.ContainerStatuses))
 	for _, cs := range pod.Status.ContainerStatuses {
@@ -333,12 +334,13 @@ func (r *RASReporter) fetchAndScanLogs(ctx context.Context, client kubernetes.In
 // scanContainerLogs streams one container's log and calls addRASError for each
 // RAS error line that is preceded by a SEN:VFIO:TYPE1 address line.
 // On a permission error it logs a warning and skips the container.
-func (r *RASReporter) scanContainerLogs(ctx context.Context,
+func (r *FailedPodLogReporter) scanContainerLogs(ctx context.Context,
 	client kubernetes.Interface, pod *corev1.Pod, opts *corev1.PodLogOptions) {
 	stream, err := client.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, opts).Stream(ctx)
 	if err != nil {
 		if k8serrors.IsForbidden(err) || k8serrors.IsUnauthorized(err) {
-			r.log.Warnf("RAS pod watcher disabled: no permission to get logs for pod %s/%s (%v)", pod.Namespace, pod.Name, err)
+			r.log.Warnf("Failed pod watcher disabled: no permission to get logs for pod %s/%s (%v)",
+				pod.Namespace, pod.Name, err)
 			r.disabled.Store(true)
 		}
 		return
@@ -350,7 +352,7 @@ func (r *RASReporter) scanContainerLogs(ctx context.Context,
 // scanLines reads log lines from r and calls addRASError whenever a RAS error
 // line is preceded by a SEN:VFIO:TYPE1 address line. Separated from the kube
 // call so tests can supply a plain io.Reader without a fake kube client.
-func (r *RASReporter) scanLines(rd io.Reader) {
+func (r *FailedPodLogReporter) scanLines(rd io.Reader) {
 	var lastPCI string
 	scanner := bufio.NewScanner(rd)
 	for scanner.Scan() {
@@ -359,7 +361,7 @@ func (r *RASReporter) scanLines(rd io.Reader) {
 			lastPCI = pci
 		}
 		if containsRASError(line) && lastPCI != "" {
-			r.log.Infof("RAS pod watcher: RAS error event detected for PCI address %s", lastPCI)
+			r.log.Infof("Failed pod watcher: RAS error event detected for PCI address %s", lastPCI)
 			r.addRASError(lastPCI)
 		}
 	}

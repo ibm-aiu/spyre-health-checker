@@ -68,11 +68,11 @@ var _ = Describe("UpdateStates when a reporter fails", func() {
 
 	BeforeEach(func() {
 		// lspci sees both cards as fine; card management knows that card A is faulty
-		lspci = &switchReporter{name: "lspci", prio: types.PriorityLSPCI, states: []types.DeviceState{
+		lspci = &switchReporter{name: srcLSPCI, prio: types.PriorityLSPCI, states: []types.DeviceState{
 			{PciAddress: cardA, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE},
 			{PciAddress: cardB, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE},
 		}}
-		cardmgmt = &switchReporter{name: "cardmgmt", prio: types.PriorityCardmgmt, states: []types.DeviceState{
+		cardmgmt = &switchReporter{name: srcCardmgmt, prio: types.PriorityCardmgmt, states: []types.DeviceState{
 			{PciAddress: cardA, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_IN_ERROR},
 			{PciAddress: cardB, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE},
 		}}
@@ -186,8 +186,8 @@ var _ = Describe("UpdateStates when a reporter fails", func() {
 			// an address that cannot exist in sysfs, from reporters that are not pseudo, so the check runs
 			const ghost = "ffff:ff:1f.7"
 			online := []types.DeviceState{{PciAddress: ghost, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE}}
-			sure := &switchReporter{name: "sure", prio: types.PriorityLSPCI, source: "lspci", states: online}
-			flaky := &switchReporter{name: "flaky", prio: types.PriorityCardmgmt, source: "cardmgmt", states: online}
+			sure := &switchReporter{name: "sure", prio: types.PriorityLSPCI, source: srcLSPCI, states: online}
+			flaky := &switchReporter{name: "flaky", prio: types.PriorityCardmgmt, source: srcCardmgmt, states: online}
 			v = NewVitals([]types.Reporter{sure, flaky})
 
 			Expect(v.UpdateStates()).To(Succeed())

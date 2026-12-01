@@ -212,7 +212,7 @@ var _ = Describe("skipPod with DRA claims", func() {
 	DescribeTable("skipPod",
 		func(pod *corev1.Pod, claims []runtime.Object, want bool) {
 			client := fake.NewSimpleClientset(claims...)
-			Expect(NewRASReporter().skipPod(context.Background(), client, pod)).To(Equal(want))
+			Expect(NewFailedPodLogReporter().skipPod(context.Background(), client, pod)).To(Equal(want))
 		},
 		// Scanned: spyre resource prefix OR spyre.ibm.com claim.
 		Entry("spyre resource request, no claims -> not skipped",
@@ -267,16 +267,16 @@ var _ = Describe("isFailedOrCrashLooping", func() {
 // addRASError / Collect
 // ---------------------------------------------------------------------------
 
-var _ = Describe("RASReporter.addRASError and Collect", func() {
+var _ = Describe("FailedPodLogReporter.addRASError and Collect", func() {
 	It("empty reporter returns no states", func() {
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		states, err := r.Collect()
 		Expect(err).To(BeNil())
 		Expect(states).To(BeEmpty())
 	})
 
 	It("addRASError followed by Collect returns IN_ERROR with correct metadata", func() {
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		r.addRASError(TestPCIAddress)
 
 		states, err := r.Collect()
@@ -284,12 +284,12 @@ var _ = Describe("RASReporter.addRASError and Collect", func() {
 		Expect(states).To(HaveLen(1))
 		Expect(states[0].PciAddress).To(Equal(TestPCIAddress))
 		Expect(states[0].State).To(Equal(pb.DEVICE_STATE_IN_ERROR))
-		Expect(states[0].Source).To(Equal(RASSource))
-		Expect(states[0].Priority).To(Equal(types.PriorityRAS))
+		Expect(states[0].Source).To(Equal(LogSource))
+		Expect(states[0].Priority).To(Equal(types.PriorityLog))
 	})
 
 	It("addRASError twice for the same address is idempotent", func() {
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		r.addRASError(TestPCIAddress)
 		r.addRASError(TestPCIAddress)
 
@@ -299,7 +299,7 @@ var _ = Describe("RASReporter.addRASError and Collect", func() {
 	})
 
 	It("addRASError for two different addresses yields two entries", func() {
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		r.addRASError(TestPCIAddress)
 		r.addRASError("0000:3f:00.0")
 
@@ -326,9 +326,9 @@ func scanLinesContent(s string) string {
 	return s
 }
 
-var _ = DescribeTable("RASReporter.scanLines",
+var _ = DescribeTable("FailedPodLogReporter.scanLines",
 	func(logContent string, wantAddrs []string) {
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		r.scanLines(strings.NewReader(scanLinesContent(logContent)))
 
 		states, err := r.Collect()
@@ -366,17 +366,17 @@ var _ = DescribeTable("RASReporter.scanLines",
 		"",
 		[]string{},
 	),
-	Entry("ras_timeout_log.txt -- real crash log -> 0000:1a:00.0 recorded",
-		"file:testdata/ras_timeout_log.txt",
+	Entry("failed_pod_timeout_log.txt -- real crash log -> 0000:1a:00.0 recorded",
+		"file:testdata/failed_pod_timeout_log.txt",
 		[]string{TestPCIAddress},
 	),
 )
 
 // ---------------------------------------------------------------------------
-// Merge integration -- RASReporter priority behaviour
+// Merge integration -- FailedPodLogReporter priority behaviour
 // ---------------------------------------------------------------------------
 
-var _ = DescribeTable("Merge with RASReporter",
+var _ = DescribeTable("Merge with FailedPodLogReporter",
 	func(tc mergeTC) {
 		result, err := Merge(tc.reporters)
 
@@ -406,22 +406,22 @@ var _ = DescribeTable("Merge with RASReporter",
 		}
 	},
 
-	Entry("empty RASReporter + lspci ONLINE -> ONLINE from lspci",
+	Entry("empty FailedPodLogReporter + lspci ONLINE -> ONLINE from lspci",
 		mergeTC{
 			reporters: []types.Reporter{
 				&stubReporter{name: LsPCISource, priority: types.PriorityLSPCI, states: []types.DeviceState{
 					{PciAddress: TestPCIAddress, State: pb.DEVICE_STATE_ONLINE, Source: LsPCISource, Priority: types.PriorityLSPCI},
 				}},
-				NewRASReporter(),
+				NewFailedPodLogReporter(),
 			},
 			wantLen:    1,
 			wantSource: LsPCISource,
 			wantState:  pb.DEVICE_STATE_ONLINE,
 		},
 	),
-	Entry("RASReporter IN_ERROR + lspci ONLINE for same address -> RAS wins",
+	Entry("FailedPodLogReporter IN_ERROR + lspci ONLINE for same address -> log reporter wins",
 		func() mergeTC {
-			r := NewRASReporter()
+			r := NewFailedPodLogReporter()
 			r.addRASError(TestPCIAddress)
 			return mergeTC{
 				reporters: []types.Reporter{
@@ -432,14 +432,14 @@ var _ = DescribeTable("Merge with RASReporter",
 				},
 				wantLen: 1,
 				wantByAddr: map[string]types.DeviceState{
-					TestPCIAddress: {Source: RASSource, State: pb.DEVICE_STATE_IN_ERROR},
+					TestPCIAddress: {Source: LogSource, State: pb.DEVICE_STATE_IN_ERROR},
 				},
 			}
 		}(),
 	),
-	Entry("RASReporter IN_ERROR + cardmgmt IN_ERROR for same address -> RAS wins (higher priority)",
+	Entry("FailedPodLogReporter IN_ERROR + cardmgmt IN_ERROR for same address -> log reporter wins (higher priority)",
 		func() mergeTC {
-			r := NewRASReporter()
+			r := NewFailedPodLogReporter()
 			r.addRASError(TestPCIAddress)
 			return mergeTC{
 				reporters: []types.Reporter{
@@ -455,14 +455,14 @@ var _ = DescribeTable("Merge with RASReporter",
 				},
 				wantLen: 1,
 				wantByAddr: map[string]types.DeviceState{
-					TestPCIAddress: {Source: RASSource, State: pb.DEVICE_STATE_IN_ERROR},
+					TestPCIAddress: {Source: LogSource, State: pb.DEVICE_STATE_IN_ERROR},
 				},
 			}
 		}(),
 	),
-	Entry("RASReporter IN_ERROR for different address than lspci -> both present",
+	Entry("FailedPodLogReporter IN_ERROR for different address than lspci -> both present",
 		func() mergeTC {
-			r := NewRASReporter()
+			r := NewFailedPodLogReporter()
 			r.addRASError("0000:3f:00.0")
 			return mergeTC{
 				reporters: []types.Reporter{
@@ -474,20 +474,20 @@ var _ = DescribeTable("Merge with RASReporter",
 				wantLen: 2,
 				wantByAddr: map[string]types.DeviceState{
 					TestPCIAddress: {Source: LsPCISource, State: pb.DEVICE_STATE_ONLINE},
-					"0000:3f:00.0": {Source: RASSource, State: pb.DEVICE_STATE_IN_ERROR},
+					"0000:3f:00.0": {Source: LogSource, State: pb.DEVICE_STATE_IN_ERROR},
 				},
 			}
 		}(),
 	),
 
 	// ---------------------------------------------------------------------------
-	// Three-source Merge entries: lspci (1) + cardmgmt (5) + RAS (10) together
+	// Three-source Merge entries: lspci (1) + cardmgmt (5) + log reporter (10) together
 	// ---------------------------------------------------------------------------
 
-	// RAS must beat both lspci and cardmgmt when all three report the same address.
-	Entry("all three sources: RAS IN_ERROR overrides lspci ONLINE and cardmgmt ONLINE",
+	// the log reporter must beat both lspci and cardmgmt when all three report the same address.
+	Entry("all three sources: log reporter IN_ERROR overrides lspci ONLINE and cardmgmt ONLINE",
 		func() mergeTC {
-			r := NewRASReporter()
+			r := NewFailedPodLogReporter()
 			r.addRASError(TestPCIAddress)
 			return mergeTC{
 				reporters: []types.Reporter{
@@ -501,16 +501,16 @@ var _ = DescribeTable("Merge with RASReporter",
 				},
 				wantLen: 1,
 				wantByAddr: map[string]types.DeviceState{
-					TestPCIAddress: {Source: RASSource, State: pb.DEVICE_STATE_IN_ERROR},
+					TestPCIAddress: {Source: LogSource, State: pb.DEVICE_STATE_IN_ERROR},
 				},
 			}
 		}(),
 	),
 
-	// cardmgmt must beat lspci for addresses RAS doesn't know about.
-	Entry("all three sources: cardmgmt IN_ERROR overrides lspci ONLINE (no RAS entry for address)",
+	// cardmgmt must beat lspci for addresses the log reporter does not know about.
+	Entry("all three sources: cardmgmt IN_ERROR overrides lspci ONLINE (no log entry for address)",
 		func() mergeTC {
-			r := NewRASReporter() // no errors recorded — RAS contributes nothing
+			r := NewFailedPodLogReporter() // no errors recorded — the log reporter contributes nothing
 			return mergeTC{
 				reporters: []types.Reporter{
 					&stubReporter{name: LsPCISource, priority: types.PriorityLSPCI, states: []types.DeviceState{
@@ -532,7 +532,7 @@ var _ = DescribeTable("Merge with RASReporter",
 	// All three sources report on non-overlapping addresses; all must appear.
 	Entry("all three sources: non-overlapping addresses — all three entries present",
 		func() mergeTC {
-			r := NewRASReporter()
+			r := NewFailedPodLogReporter()
 			r.addRASError(TestPCIAddress3)
 			return mergeTC{
 				reporters: []types.Reporter{
@@ -548,19 +548,19 @@ var _ = DescribeTable("Merge with RASReporter",
 				wantByAddr: map[string]types.DeviceState{
 					TestPCIAddress:  {Source: LsPCISource, State: pb.DEVICE_STATE_ONLINE},
 					TestPCIAddress2: {Source: CardmgmtSource, State: pb.DEVICE_STATE_IN_ERROR},
-					TestPCIAddress3: {Source: RASSource, State: pb.DEVICE_STATE_IN_ERROR},
+					TestPCIAddress3: {Source: LogSource, State: pb.DEVICE_STATE_IN_ERROR},
 				},
 			}
 		}(),
 	),
 
-	// lspci marks a device IN_ERROR; cardmgmt and RAS both say ONLINE (hypothetically).
+	// lspci marks a device IN_ERROR; cardmgmt and the log reporter both say ONLINE (hypothetically).
 	// The sticky-unhealthy rule means lspci's ERROR must be preserved regardless of the
 	// higher-priority sources attempting to promote it to ONLINE.
-	Entry("all three sources: sticky-unhealthy — lspci ERROR cannot be promoted by cardmgmt or RAS ONLINE",
+	Entry("all three sources: sticky-unhealthy — lspci ERROR cannot be promoted by cardmgmt or log reporter ONLINE",
 		func() mergeTC {
-			// RAS carries no errors, so it contributes an ONLINE state for the same address.
-			// We inject the RAS online state via a stub to simulate a reporter that knows
+			// the log reporter carries no errors, so it contributes an ONLINE state for the same address.
+			// We inject the log reporter online state via a stub to simulate a reporter that knows
 			// the device is healthy — the merge rule must still keep the ERROR.
 			return mergeTC{
 				reporters: []types.Reporter{
@@ -570,8 +570,8 @@ var _ = DescribeTable("Merge with RASReporter",
 					&stubReporter{name: CardmgmtSource, priority: types.PriorityCardmgmt, states: []types.DeviceState{
 						{PciAddress: TestPCIAddress, State: pb.DEVICE_STATE_ONLINE, Source: CardmgmtSource, Priority: types.PriorityCardmgmt}, // nolint:lll
 					}},
-					&stubReporter{name: RASSource, priority: types.PriorityRAS, states: []types.DeviceState{
-						{PciAddress: TestPCIAddress, State: pb.DEVICE_STATE_ONLINE, Source: RASSource, Priority: types.PriorityRAS},
+					&stubReporter{name: LogSource, priority: types.PriorityLog, states: []types.DeviceState{
+						{PciAddress: TestPCIAddress, State: pb.DEVICE_STATE_ONLINE, Source: LogSource, Priority: types.PriorityLog},
 					}},
 				},
 				wantLen: 1,
@@ -600,7 +600,7 @@ type watcherTC struct {
 	wantAddrs []string
 }
 
-var _ = DescribeTable("RASReporter.watchPods lifecycle",
+var _ = DescribeTable("FailedPodLogReporter.watchPods lifecycle",
 	func(tc watcherTC) {
 		fw := k8swatch.NewFake()
 		client := fake.NewSimpleClientset()
@@ -615,7 +615,7 @@ var _ = DescribeTable("RASReporter.watchPods lifecycle",
 			})
 		}
 
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
@@ -742,7 +742,7 @@ var _ = DescribeTable("RASReporter.watchPods lifecycle",
 // Start retry-loop lifecycle
 // ---------------------------------------------------------------------------
 
-var _ = DescribeTable("RASReporter.Start retry loop",
+var _ = DescribeTable("FailedPodLogReporter.Start retry loop",
 	func(
 		makeWatchReactor func(calls *atomic.Int64) k8stesting.WatchReactionFunc,
 		wantDisabled bool,
@@ -753,7 +753,7 @@ var _ = DescribeTable("RASReporter.Start retry loop",
 		var calls atomic.Int64
 		client.PrependWatchReactor("pods", makeWatchReactor(&calls))
 
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		ctx, cancel := context.WithTimeout(context.Background(), watchRetryDelay+200*time.Millisecond)
 		defer cancel()
 
@@ -807,14 +807,14 @@ var _ = DescribeTable("RASReporter.Start retry loop",
 // SetAllowedNamespaces
 // ---------------------------------------------------------------------------
 
-var _ = Describe("RASReporter.SetAllowedNamespaces", func() {
+var _ = Describe("FailedPodLogReporter.SetAllowedNamespaces", func() {
 	It("nil allowedNamespaces by default (watch all)", func() {
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		Expect(r.allowedNamespaces).To(BeNil())
 	})
 
 	It("setting a list populates the map", func() {
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		r.SetAllowedNamespaces([]string{"ns1", "ns2"})
 		Expect(r.allowedNamespaces).To(HaveLen(2))
 		_, ok1 := r.allowedNamespaces["ns1"]
@@ -824,14 +824,14 @@ var _ = Describe("RASReporter.SetAllowedNamespaces", func() {
 	})
 
 	It("setting an empty slice resets to nil (watch all)", func() {
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		r.SetAllowedNamespaces([]string{"ns1"})
 		r.SetAllowedNamespaces([]string{})
 		Expect(r.allowedNamespaces).To(BeNil())
 	})
 
 	It("entries are trimmed of surrounding whitespace", func() {
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		r.SetAllowedNamespaces([]string{" ns1 ", "ns2"})
 		_, ok := r.allowedNamespaces["ns1"]
 		Expect(ok).To(BeTrue())
@@ -842,7 +842,7 @@ var _ = Describe("RASReporter.SetAllowedNamespaces", func() {
 // watchPods -- namespace filter
 // ---------------------------------------------------------------------------
 
-var _ = DescribeTable("RASReporter.watchPods namespace filter",
+var _ = DescribeTable("FailedPodLogReporter.watchPods namespace filter",
 	func(allowedNS []string, podNS string, wantScanned bool) {
 		fw := k8swatch.NewFake()
 		client := fake.NewSimpleClientset()
@@ -850,7 +850,7 @@ var _ = DescribeTable("RASReporter.watchPods namespace filter",
 			return true, fw, nil
 		})
 
-		r := NewRASReporter()
+		r := NewFailedPodLogReporter()
 		r.SetAllowedNamespaces(allowedNS)
 
 		ctx, cancel := context.WithCancel(context.Background())

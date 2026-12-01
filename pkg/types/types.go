@@ -16,7 +16,7 @@ import (
 const (
 	PriorityLSPCI    = 1  // lowest -- simple hardware scan
 	PriorityCardmgmt = 5  // medium -- card management service
-	PriorityRAS      = 10 // highest -- RAS pod watcher (hardware error signal)
+	PriorityLog      = 10 // highest -- Failed pod watcher (hardware error signal)
 )
 
 // Reporter is the interface that every device-state source must implement.

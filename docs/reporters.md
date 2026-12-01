@@ -10,7 +10,7 @@ Reporters are enabled via the `--enabled-reporters` flag (comma-separated):
 |---|---|---|---|
 | LSPCIReporter | `lspci` | 1 (lowest) | Reads card state from `lspci -vvvnn` output (default) |
 | CardmgmtReporter | `cardmgmt` | 5 | Queries the `aiu-cardmgmt-health-api` sidecar over a UNIX socket |
-| RASReporter | always on | 10 (highest) | Watches Kubernetes pods for RAS hardware errors; always included regardless of `--enabled-reporters` |
+| FailedPodLogReporter | always on | 10 (highest) | Watches Kubernetes pods for RAS hardware errors; always included regardless of `--enabled-reporters` |
 
 ## Merge and priority rules
 
@@ -167,12 +167,12 @@ the socket across Pod boundaries.
 
 The RAS reporter is **always active** -- it is unconditionally appended by
 `buildReporters()` regardless of the `--enabled-reporters` value. It carries the
-highest priority (`PriorityRAS = 10`) so that a RAS-detected hardware error
+highest priority (`PriorityLog = 10`) so that a RAS-detected hardware error
 always overrides any `ONLINE` assertion from `lspci` (1) or `cardmgmt` (5).
 
 **How it works:**
 
-The reporter runs a background goroutine (started by `RASReporter.Start()` in
+The reporter runs a background goroutine (started by `FailedPodLogReporter.Start()` in
 `main.go`) that watches the Kubernetes API for pods on the local node that:
 
 1. Request at least one `ibm.com/spyre_*` resource, **and**
@@ -211,21 +211,21 @@ failing workload pod is still present with RAS error lines in its logs.
 
 **Namespace filtering (security):**
 
-By default the RAS watcher covers all namespaces. In a multi-tenant cluster this
+By default the failed pod watcher covers all namespaces. In a multi-tenant cluster this
 means a workload pod in any namespace can craft log output with the `SEN:VFIO`
 and RAS error markers to cause a healthy device to be recorded as
 `DEVICE_STATE_IN_ERROR`, effectively denying it to other workloads on the node.
 
-Restrict the watcher to trusted namespaces using `--ras-watcher-limit-namespaces`:
+Restrict the watcher to trusted namespaces using `--failed-log-watcher-limit-namespaces`:
 
 | Flag | Env var | Default | Description |
 |---|---|---|---|
-| `--ras-watcher-limit-namespaces` | -- | *(empty -- all namespaces)* | Comma-separated list of namespaces the RAS watcher trusts |
+| `--failed-log-watcher-limit-namespaces` | -- | *(empty -- all namespaces)* | Comma-separated list of namespaces the failed pod watcher trusts |
 
 Operators running in multi-tenant clusters should always set this to the
 namespace(s) where legitimate Spyre workloads run.
 
-See [`enhancements/ras-watcher-reporter.md`](../enhancements/ras-watcher-reporter.md)
+See [`enhancements/failed-pod-log-reporter.md`](../enhancements/failed-pod-log-reporter.md)
 for the full design specification including RBAC rules and test coverage.
 
 ## Pseudo device mode

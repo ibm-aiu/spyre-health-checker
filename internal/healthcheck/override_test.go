@@ -30,9 +30,15 @@ const (
 
 	// card addresses used by the tests below
 	cardA = "0000:1a:00.0" // PF, ONLINE from lspci
-	cardB = "0000:1b:00.0" // PF, IN_ERROR from RAS
+	cardB = "0000:1b:00.0" // PF, IN_ERROR from the failed pod log reporter
 	cardC = "0000:1c:00.0" // PF, OFFLINE from cardmgmt
 	vfC1  = "0000:1c:00.1" // VF of cardC, BOOTING
+	cardD = "0000:1d:00.0" // PF, UNSPECIFIED from cardmgmt
+
+	// reporter sources used by the tests below
+	srcLSPCI    = "lspci"
+	srcLog      = "log"
+	srcCardmgmt = "cardmgmt"
 )
 
 var _ = Describe("node health override", func() {
@@ -303,12 +309,12 @@ var _ = Describe("node health override", func() {
 	Describe("applyOverride", func() {
 		newStates := func() []types.DeviceState {
 			return []types.DeviceState{
-				{PciAddress: cardA, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE, Source: "lspci", Priority: 1},
-				{PciAddress: cardB, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_IN_ERROR, Source: "ras", Priority: 10},
-				{PciAddress: cardC, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_OFFLINE, Source: "cardmgmt", Priority: 5},
-				{PciAddress: vfC1, Type: pb.DEVICE_TYPE_VF, State: pb.DEVICE_STATE_BOOTING, Source: "cardmgmt", Priority: 5},
-				{PciAddress: "0000:1d:00.0", Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_DEVICE_STATE_UNSPECIFIED,
-					Source: "cardmgmt", Priority: 5},
+				{PciAddress: cardA, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_ONLINE, Source: srcLSPCI, Priority: 1},
+				{PciAddress: cardB, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_IN_ERROR, Source: srcLog, Priority: 10},
+				{PciAddress: cardC, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_OFFLINE, Source: srcCardmgmt, Priority: 5},
+				{PciAddress: vfC1, Type: pb.DEVICE_TYPE_VF, State: pb.DEVICE_STATE_BOOTING, Source: srcCardmgmt, Priority: 5},
+				{PciAddress: cardD, Type: pb.DEVICE_TYPE_PF, State: pb.DEVICE_STATE_DEVICE_STATE_UNSPECIFIED,
+					Source: srcCardmgmt, Priority: 5},
 			}
 		}
 		stateOf := func(states []types.DeviceState, address string) types.DeviceState {
@@ -353,7 +359,7 @@ var _ = Describe("node health override", func() {
 			Expect(res).To(Equal(applyResult{unhealthy: 1}))
 			Expect(stateOf(states, cardA).State).To(Equal(pb.DEVICE_STATE_IN_ERROR))
 			Expect(stateOf(states, cardA).Source).To(Equal(OverrideSource))
-			for _, other := range []string{cardB, cardC, vfC1, "0000:1d:00.0"} {
+			for _, other := range []string{cardB, cardC, vfC1, cardD} {
 				untouched(states, other)
 			}
 		})
@@ -382,7 +388,7 @@ var _ = Describe("node health override", func() {
 		twoCards := func() []types.DeviceState {
 			card := func(address string, t pb.DEVICE_TYPE) types.DeviceState {
 				return types.DeviceState{PciAddress: address, Type: t, State: pb.DEVICE_STATE_ONLINE,
-					Source: "cardmgmt", Priority: 5}
+					Source: srcCardmgmt, Priority: 5}
 			}
 			return []types.DeviceState{
 				card("0000:2d:00.0", pb.DEVICE_TYPE_PF), card("0000:2d:00.1", pb.DEVICE_TYPE_VF),
@@ -399,7 +405,7 @@ var _ = Describe("node health override", func() {
 				Expect(stateOf(states, address).State).To(Equal(pb.DEVICE_STATE_ONLINE))
 				Expect(stateOf(states, address).Source).To(Equal(OverrideSource))
 			}
-			for _, other := range []string{cardA, cardB, "0000:1d:00.0"} {
+			for _, other := range []string{cardA, cardB, cardD} {
 				untouched(states, other)
 			}
 		})
@@ -426,7 +432,7 @@ var _ = Describe("node health override", func() {
 		It("does not call a line unused when the reporter printed the address in capitals", func() {
 			// a VF line is refused, and the message must say "is a VF", not "is not reported"
 			states := []types.DeviceState{{PciAddress: "0000:1C:00.1", Type: pb.DEVICE_TYPE_VF,
-				State: pb.DEVICE_STATE_ONLINE, Source: "lspci"}}
+				State: pb.DEVICE_STATE_ONLINE, Source: srcLSPCI}}
 			res := applyOverride(states, parseEntry("0000:1c:00.1 unhealthy"), nil)
 			Expect(res.problems).To(HaveLen(1))
 			Expect(res.problems[0]).To(ContainSubstring("is a VF"))
@@ -463,22 +469,22 @@ var _ = Describe("node health override", func() {
 		})
 
 		It("treats a function other than 0 as a VF of its card even when a reporter typed it as a PF", func() {
-			// The RAS reporter types every address it records as a PF, and a RAS error replaces the lspci
+			// The failed pod log reporter types every address it records as a PF, and a log-detected error replaces the lspci
 			// state of that address. This is the case where an administrator needs to clear a false error.
-			ras := types.DeviceState{PciAddress: cardC[:len(cardC)-1] + "1", Type: pb.DEVICE_TYPE_PF,
-				State: pb.DEVICE_STATE_IN_ERROR, Source: "ras", Priority: 10}
-			Expect(ras.PciAddress).To(Equal(vfC1))
+			logTyped := types.DeviceState{PciAddress: cardC[:len(cardC)-1] + "1", Type: pb.DEVICE_TYPE_PF,
+				State: pb.DEVICE_STATE_IN_ERROR, Source: srcLog, Priority: 10}
+			Expect(logTyped.PciAddress).To(Equal(vfC1))
 
-			states := append(newStates()[:3], ras) // cardA, cardB, cardC and the RAS-typed VF
+			states := append(newStates()[:3], logTyped) // cardA, cardB, cardC and the log-typed VF
 			res := applyOverride(states, parseEntry(cardC+" healthy"), nil)
 			Expect(res).To(Equal(applyResult{healthy: 2}))
 			Expect(stateOf(states, vfC1).State).To(Equal(pb.DEVICE_STATE_ONLINE), "the PF line reaches it")
 			Expect(stateOf(states, vfC1).Source).To(Equal(OverrideSource))
 
 			// and a line naming that address is still a VF line: refused, not used for the device
-			states = append(newStates()[:3], ras)
+			states = append(newStates()[:3], logTyped)
 			res = applyOverride(states, parseEntry(vfC1+" healthy"), nil)
-			Expect(stateOf(states, vfC1)).To(Equal(ras))
+			Expect(stateOf(states, vfC1)).To(Equal(logTyped))
 			Expect(res.problems).To(HaveLen(1))
 			Expect(res.problems[0]).To(ContainSubstring("is a VF"))
 		})
@@ -486,7 +492,7 @@ var _ = Describe("node health override", func() {
 		It("cannot name a VF that has no PF, and no PF line reaches it; only the node line does", func() {
 			const isolated = "0001:00:00.0" // a VF at function 0: there is no PF in its slot
 			vf := types.DeviceState{PciAddress: isolated, Type: pb.DEVICE_TYPE_VF,
-				State: pb.DEVICE_STATE_IN_ERROR, Source: "lspci", Priority: 1}
+				State: pb.DEVICE_STATE_IN_ERROR, Source: srcLSPCI, Priority: 1}
 
 			states := append(newStates(), vf)
 			res := applyOverride(states, parseEntry(isolated+" healthy\n"+cardA+" unhealthy"), nil)
@@ -500,13 +506,13 @@ var _ = Describe("node health override", func() {
 		})
 
 		It("reaches a device of unspecified type like a PF, by its own address", func() {
-			states := []types.DeviceState{{PciAddress: cardA, State: pb.DEVICE_STATE_ONLINE, Source: "ras"}}
+			states := []types.DeviceState{{PciAddress: cardA, State: pb.DEVICE_STATE_ONLINE, Source: srcLog}}
 			applyOverride(states, parseEntry(cardA+" unhealthy"), nil)
 			Expect(states[0].State).To(Equal(pb.DEVICE_STATE_IN_ERROR))
 		})
 
 		It("matches an address whatever its case in the reporter's output", func() {
-			states := []types.DeviceState{{PciAddress: "0000:1A:00.0", State: pb.DEVICE_STATE_IN_ERROR, Source: "lspci"}}
+			states := []types.DeviceState{{PciAddress: "0000:1A:00.0", State: pb.DEVICE_STATE_IN_ERROR, Source: srcLSPCI}}
 			applyOverride(states, parseEntry(cardA+" healthy"), nil)
 			Expect(states[0].State).To(Equal(pb.DEVICE_STATE_ONLINE))
 		})
@@ -581,8 +587,8 @@ var _ = Describe("node health override", func() {
 	Describe("Apply", func() {
 		states := func() []types.DeviceState {
 			return []types.DeviceState{
-				{PciAddress: cardA, State: pb.DEVICE_STATE_ONLINE, Source: "lspci"},
-				{PciAddress: cardB, State: pb.DEVICE_STATE_IN_ERROR, Source: "ras"},
+				{PciAddress: cardA, State: pb.DEVICE_STATE_ONLINE, Source: srcLSPCI},
+				{PciAddress: cardB, State: pb.DEVICE_STATE_IN_ERROR, Source: srcLog},
 			}
 		}
 

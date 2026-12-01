@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	RASSource      = "ras"
+	LogSource      = "log"
 	LsPCISource    = "lspci"
 	CardmgmtSource = "cardmgmt"
 
