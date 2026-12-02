@@ -130,7 +130,7 @@ existing entry already in the map:
 | `IN_ERROR` | `IN_ERROR` | **Yes** | Higher authority updates error attribution. |
 | `IN_ERROR` | `ONLINE` | **No** | Unhealthy is sticky -- no reporter can silently clear an error. |
 
-The rule expressed in code ([`reporter.go:71`](../internal/reporter/reporter.go:71)):
+The rule expressed in code (`Merge` in [`reporter.go`](../internal/reporter/reporter.go)):
 
 ```go
 if existing, ok := best[s.PciAddress]; !ok ||

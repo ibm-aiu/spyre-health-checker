@@ -23,6 +23,7 @@ it can observe. Results are merged by priority (see [Reporters](reporters.md)):
 If a reporter fails, the other reporters still count. At start-up their result is published as it
 is. After the first complete result, the last complete result is kept until the reporter returns
 (see [Reporters](reporters.md)). Stages 2 and 3 apply to whichever result is published.
+
 ### UNSPECIFIED is not IN_ERROR
 
 `UNSPECIFIED` means that the state of a device is not known: card management returned a status that this version does
@@ -53,7 +54,7 @@ kernel driver binding.
 An administrator can force the result for the whole node, or for single cards, with an entry in the
 optional ConfigMap `spyre-health-override`: the key is the node name, and the value is `healthy` or
 `unhealthy`, or one line `<PF address> healthy|unhealthy` per card (see
-[Node health override](deployment.md#node-health-override)). The override is applied after Stage 2, to
+[Health override](deployment.md#health-override)). The override is applied after Stage 2, to
 the devices that the reporters returned:
 
 | Line | Effect |

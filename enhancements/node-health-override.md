@@ -9,7 +9,8 @@ An administrator can force the reported health of every Spyre device on a node, 
 
 ```bash
 # force every Spyre device on worker-3 to IN_ERROR (not offered to workloads)
-oc create configmap spyre-health-override -n <operator-namespace> --from-literal=worker-3=unhealthy
+oc patch configmap spyre-health-override -n <operator-namespace> \
+  --type merge -p '{"data":{"worker-3":"unhealthy"}}'
 
 # force every Spyre device on worker-5 to ONLINE
 oc patch configmap spyre-health-override -n <operator-namespace> \
@@ -51,10 +52,32 @@ Alternatives considered:
   RBAC**. The precedent is the optional `spyre-cardmgmt-config` ConfigMap of the card management
   DaemonSet.
 
+## Who owns the ConfigMap
+
+The operator ships the ConfigMap as an asset (`assets/state-init/spyre-health-checker/0350_health_override_configmap.yaml`
+in `spyre-operator`), so that administrators do not have to create it. It explains itself through a `_README` key
+(`_` cannot start a node name, which is a DNS subdomain name, so the health checker never reads the key as an
+entry). An entry sample is in the admin guide of `spyre-operator-docs` (`docs/admin-guide/health-override/`).
+
+A ConfigMap among the operator's assets normally has its data set to the shipped data at every reconcile, which
+would erase the entries of the administrators. The operator therefore handles this one as an `EditableConfigMap`:
+it is created from the asset when it does not exist, and afterwards only the keys that the asset ships (the
+`_README`) are put back and the owner reference is refreshed. Every other key, and the labels and annotations,
+are left alone. An administrator who removes every entry gets the README back, and a ConfigMap that an
+administrator created first is adopted: it gets the owner and the README, and keeps its entries. The README is
+rewritten at every reconcile, so an edit of the README itself does not last; the health checker never reads it.
+
+The ConfigMap belongs to the `SpyreClusterPolicy`, like the other objects of the health checker. It is deleted
+with the health checker component when that is disabled, and removed with the policy, so the entries go with
+them: an `unhealthy` entry that took a card out of service no longer applies after a policy reset. The review
+asked for this: the ConfigMap should be "cleaned up on cluster policy (health checker) deletion or reset". The
+README says so.
+
 ## Contract
 
 ConfigMap `spyre-health-override` in the operator namespace. One key per node, named exactly like
-the node (a node name is a valid ConfigMap key). The operator never creates, changes or deletes it.
+the node (a node name is a valid ConfigMap key). The operator creates the ConfigMap and never changes the
+entries, only its `_README` key (see "Who owns the ConfigMap").
 
 A PCI address is not a valid ConfigMap key (keys allow only letters, digits, `-`, `_` and `.`; checked
 with `oc create configmap --dry-run=client`), so the per-device entries are lines in the value of the
@@ -211,8 +234,8 @@ No Kubernetes API access is involved, so there are no `403` or watch-reconnect c
   withdraws a node from scheduling; `healthy` exposes bad cards, so access to this ConfigMap should
   be limited to administrators.
 - **Narrow access:** a Role with `update` and `patch` limited by `resourceNames: [spyre-health-override]`
-  works for editing. `create` cannot be limited by name, so an administrator creates the empty
-  ConfigMap once.
+  works for editing. The operator creates the ConfigMap, so nobody needs `create`; if it is deleted by
+  hand, the operator creates it again at its next reconcile.
 - **Readers:** every health checker pod mounts the whole ConfigMap and so can see which nodes are
   overridden. This is not secret.
 - **No new API permission** for the health checker.
@@ -234,8 +257,10 @@ volumeMounts:
   readOnly: true
 ```
 
-No ClusterRole, bundle or CSV change. Merge it before, or together with, the health checker change;
-until then the mount is simply absent and the feature does nothing.
+No ClusterRole, bundle or CSV change. The volume is optional, so a pod starts without the ConfigMap, and the
+operator and the health checker can be upgraded in either order. Until both have the change the feature does
+nothing. The policy (`spec.healthChecker`) has no volume fields, so an administrator cannot add the mount
+without the operator change.
 
 ## Later (not in the first version)
 
@@ -257,8 +282,6 @@ A dashboard panel and alert rules for the `spyre_health_override` gauge are desc
   field on the gRPC `Device`): see the second change in the same area. The consumers treat only
   `ONLINE` as healthy, so a new value must not reach them before they are updated.
 - **RAS errors forgotten once the failing pod is gone.**
-- **`SpyreClusterPolicy` field** that the operator renders into this ConfigMap. The operator would
-  then own the ConfigMap, and manual edits would be overwritten.
 - Whether a health-only change (`IN_ERROR` to `ONLINE`) reaches kubelet in the device plugin without
   a new allocation or hotplug event has not been checked on a cluster.
 
