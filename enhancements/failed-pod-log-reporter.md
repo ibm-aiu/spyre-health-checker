@@ -191,7 +191,7 @@ defer cancel()
 
 logReporter := reporter.NewFailedPodLogReporter()
 logReporter.SetLogger(logger)
-reporters := buildReporters(*enabledReporters, logReporter) // always appended
+reporters := buildReporters(*enabledReporters, logReporter)
 
 if cfg, err := rest.InClusterConfig(); err != nil {
     logger.Warnf("Failed pod watcher disabled: not running in-cluster (%v)", err)

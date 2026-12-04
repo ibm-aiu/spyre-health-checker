@@ -10,8 +10,10 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -34,32 +36,44 @@ func getEnvOrDefault(key, defaultValue string) string {
 	return defaultValue
 }
 
+// pseudoModeSupportReporters are the reporters that still run when PSEUDO_DEVICE_MODE=1.
+var pseudoModeSupportReporters = []string{"log"}
+
 // buildReporters creates a slice of reporters from a comma-separated string.
 // logReporter and cardHealthClient must be fully configured before this call.
-// When PSEUDO_DEVICE_MODE=1, hardware reporters are replaced by PseudoReporter;
-// FailedPodLogReporter is always appended unconditionally regardless of mode.
-func buildReporters(reporterNames string, logReporter *reporter.FailedPodLogReporter,
-	cardHealthClient *reporter.CardHealthClient) []types.Reporter {
-	if utils.IsPseudoDeviceMode() {
-		return []types.Reporter{&reporter.PseudoReporter{}, logReporter}
-	}
+// When PSEUDO_DEVICE_MODE=1, hardware reporters are replaced by PseudoReporter.
+// logReporter is started and added only when "log" is listed in reporterNames and its pod watcher starts.
+func buildReporters(ctx context.Context, logger *zap.SugaredLogger, reporterNames string,
+	logReporter *reporter.FailedPodLogReporter, cardHealthClient *reporter.CardHealthClient) []types.Reporter {
 	names := strings.Split(strings.TrimSpace(reporterNames), ",")
+	pseudoMode := utils.IsPseudoDeviceMode()
 	var reporters []types.Reporter
+	if pseudoMode {
+		reporters = append(reporters, &reporter.PseudoReporter{})
+	}
 	for _, name := range names {
 		name = strings.TrimSpace(name)
+		if pseudoMode && !slices.Contains(pseudoModeSupportReporters, name) {
+			continue
+		}
 		switch name {
 		case "lspci":
 			reporters = append(reporters, &reporter.LSPCIReporter{})
 		case "cardmgmt":
 			// Discover the slots via lspci, then query the sidecar for them.
 			reporters = append(reporters, reporter.NewCardmgmtReporter(&reporter.LSPCIReporter{}, cardHealthClient))
+		case "log":
+			if err := startFailedPodWatcher(ctx, logger, logReporter); err != nil {
+				logger.Warnf("Failed pod watcher disabled: %v", err)
+				continue
+			}
+			reporters = append(reporters, logReporter)
 		}
 	}
 	if len(reporters) == 0 {
 		// Default to lspci if no valid reporters were found
 		reporters = append(reporters, &reporter.LSPCIReporter{})
 	}
-	reporters = append(reporters, logReporter)
 	return reporters
 }
 
@@ -74,7 +88,7 @@ var (
 	enabledReporters = flag.String(
 		"enabled-reporters",
 		"lspci",
-		"Comma-separated list of enabled reporters (lspci, cardmgmt)",
+		"Comma-separated list of enabled reporters (lspci, cardmgmt, log)",
 	)
 	healthPort  = flag.Int("health-port", 8080, "HTTP port for server health check endpoints (plain, for k8s probes)")
 	metricsPort = flag.Int("metrics-port", 8081, "HTTP port for Prometheus compatible card metrics")
@@ -131,6 +145,9 @@ func main() {
 
 	server.SetLogger(logger)
 
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer cancel()
+
 	logReporter := reporter.NewFailedPodLogReporter()
 	logReporter.SetLogger(logger)
 	if *failedLogWatcherNamespaces != "" {
@@ -163,7 +180,7 @@ func main() {
 		logger.Infof("cardmgmt reporter: per-slot debug logging enabled")
 	}
 
-	reporters := buildReporters(*enabledReporters, logReporter, cardHealthClient)
+	reporters := buildReporters(ctx, logger, *enabledReporters, logReporter, cardHealthClient)
 	logger.Infof("Enabled reporters: %v", *enabledReporters)
 	vitals := healthcheck.NewVitals(reporters)
 
@@ -200,20 +217,6 @@ func main() {
 	}
 	defer s.Stop()
 
-	// defer cancel() registered after defer s.Stop(), so it runs first (LIFO).
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer cancel()
-
-	// Start the Failed pod watcher; non-fatal if not running in-cluster.
-	if cfg, err := rest.InClusterConfig(); err != nil {
-		logger.Warnf("Failed pod watcher disabled: not running in-cluster (%v)", err)
-	} else if kubeClient, err := kubernetes.NewForConfig(cfg); err != nil {
-		logger.Warnf("Failed pod watcher disabled: failed to build kube client (%v)", err)
-	} else {
-		logger.Infof("Starting Failed pod watcher for node %q", utils.NodeName)
-		logReporter.Start(ctx, kubeClient, utils.NodeName)
-	}
-
 	utils.InitMetrics(prometheus.DefaultRegisterer)
 
 	updateErr := vitals.UpdateStates()
@@ -240,6 +243,23 @@ func main() {
 		utils.UpdateDeviceMetrics(states)
 		updateOverrideMetric(vitals)
 	}
+}
+
+// startFailedPodWatcher starts the pod watcher of logReporter. It returns an error, and starts nothing,
+// when the health checker is not running in-cluster or the kube client cannot be built.
+func startFailedPodWatcher(ctx context.Context, logger *zap.SugaredLogger,
+	logReporter *reporter.FailedPodLogReporter) error {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return fmt.Errorf("not running in-cluster: %w", err)
+	}
+	kubeClient, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return fmt.Errorf("failed to build kube client: %w", err)
+	}
+	logger.Infof("Starting Failed pod watcher for node %q", utils.NodeName)
+	logReporter.Start(ctx, kubeClient, utils.NodeName)
+	return nil
 }
 
 // updateOverrideMetric publishes what the node health override did in the last check.

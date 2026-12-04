@@ -20,7 +20,7 @@ such as `5s` or `1h40m` (default `1h`).
 - Access to the `aiu-cardmgmt-health-api` UNIX socket is required when the
   `cardmgmt` reporter is enabled.
 - A Kubernetes `ClusterRole` granting `pods` and `pods/log` access is required
-  for the Failed pod watcher (see [Kubernetes deployment](docs/deployment.md#rbac)).
+  for the Failed pod watcher, when `log` is enabled (see [Kubernetes deployment](docs/deployment.md#rbac)).
 
 ## Documentation
 
