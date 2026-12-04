@@ -9,39 +9,53 @@ package main
 
 import (
 	"context"
-	"testing"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 
 	reporter "github.com/ibm-aiu/spyre-health-checker/internal/reporter"
 	types "github.com/ibm-aiu/spyre-health-checker/pkg/types"
 )
 
-// build calls buildReporters with a no-op logger.
-func build(names string, logReporter *reporter.FailedPodLogReporter) []types.Reporter {
-	return buildReporters(context.Background(), zap.NewNop().Sugar(), names, logReporter, nil)
-}
+var _ = Describe("buildReporters", func() {
+	var logReporter *reporter.FailedPodLogReporter
 
-// The tests do not run in a cluster, so the pod watcher of the log reporter cannot start. The log
-// reporter must then be left out of the list, listed or not.
-func TestBuildReportersLogReporterNeedsWatcher(t *testing.T) {
-	t.Setenv("PSEUDO_DEVICE_MODE", "")
-	logReporter := reporter.NewFailedPodLogReporter()
-	for _, names := range []string{"lspci", "lspci,log"} {
-		got := build(names, logReporter)
-		if len(got) != 1 || got[0] == types.Reporter(logReporter) {
-			t.Errorf("%q: got %d reporters, want lspci only", names, len(got))
-		}
+	build := func(names string) []types.Reporter {
+		return buildReporters(context.Background(), zap.NewNop().Sugar(), names, logReporter, nil)
 	}
-}
 
-func TestBuildReportersPseudoMode(t *testing.T) {
-	t.Setenv("PSEUDO_DEVICE_MODE", "1")
-	logReporter := reporter.NewFailedPodLogReporter()
-	for _, names := range []string{"lspci,cardmgmt", "lspci,log"} {
-		got := build(names, logReporter)
-		if len(got) != 1 {
-			t.Errorf("%q: got %d reporters, want the pseudo reporter only", names, len(got))
-		}
-	}
-}
+	BeforeEach(func() {
+		logReporter = reporter.NewFailedPodLogReporter()
+	})
+
+	Context("when the pod watcher cannot start (not in a cluster)", func() {
+		BeforeEach(func() {
+			GinkgoT().Setenv("PSEUDO_DEVICE_MODE", "")
+		})
+
+		DescribeTable("leaves the log reporter out",
+			func(names string) {
+				got := build(names)
+				Expect(got).To(HaveLen(1))
+				Expect(got[0]).NotTo(BeIdenticalTo(types.Reporter(logReporter)))
+			},
+			Entry("log not listed", "lspci"),
+			Entry("log listed", "lspci,log"),
+		)
+	})
+
+	Context("when PSEUDO_DEVICE_MODE=1", func() {
+		BeforeEach(func() {
+			GinkgoT().Setenv("PSEUDO_DEVICE_MODE", "1")
+		})
+
+		DescribeTable("returns the pseudo reporter only",
+			func(names string) {
+				Expect(build(names)).To(HaveLen(1))
+			},
+			Entry("hardware reporters", "lspci,cardmgmt"),
+			Entry("log reporter", "lspci,log"),
+		)
+	})
+})
